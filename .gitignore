@@ -2,3 +2,6 @@
 .vercel/
 node_modules/
 .cache/
+qa/_frames/
+model/cache/
+__pycache__/
