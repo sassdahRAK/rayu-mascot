@@ -44,5 +44,6 @@ world.node_tree.nodes['Background'].inputs[0].default_value = (0.86, 0.92, 0.95,
 bpy.context.scene.world = world
 bpy.context.scene.view_settings.view_transform = 'Standard'
 bpy.ops.file.pack_all()
+bpy.context.preferences.filepaths.save_version = 0  # no rayu.blend1 next to it
 bpy.ops.wm.save_as_mainfile(filepath=os.path.join(HERE, 'rayu.blend'), compress=True)
 print('saved rayu.blend', round(os.path.getsize(os.path.join(HERE, 'rayu.blend')) / 1e6, 2), 'MB', len(rig.data.bones), 'bones')
