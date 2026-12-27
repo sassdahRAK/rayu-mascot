@@ -1,289 +1,194 @@
-// Action library for the Rayu 3D mascot — mirrors the reaction vocabulary of the
-// Telegram sticker pack in mascot/UtyaDuck_batch_tgs.zip (110 animated stickers).
-// Every clip is frame-rate independent: update(tSeconds, rig, state) mutates the rig
-// after resetRig() restored the rest pose, so clips can be blended/retargeted freely.
-import { ease } from './util.js';
+// The 27 clips. Every clip is a function of time: update(t, rig, st) runs after resetRig() put all joints
+// to zero, so clips never leak into each other and loop without a seam (all motion is periodic in `dur`).
+// Order inside a clip: stance → spine → head → arms → hands → ears, hair, tail → face.
+//   st.face  weights of the face shapes (smile, mouthSad, eyeHappy, eyeWide, browUp, jaw, …)
+//   st.look  gaze [left, up] in radians      st.eyeOpen  0 closed … 1 open … 1.2 wide
+import {
+  TAU, PI, sin, cos, abs, max, min, pow, lerp, mix3, turn, clamp01, smooth, add, move, kf, stand, torso, look, breathe,
+  HANDS, hand, blendHand, hang, onHip, wag, ears, reach, plant, ease,
+} from './pose.js';
 
-const TAU = Math.PI * 2;
-const PI = Math.PI;
-const sin = Math.sin;
-const cos = Math.cos;
+const both = (f) => { f('L', 1); f('R', -1); };
+const bump = (x) => pow(max(0, x), 6);           // a short pulse out of a sine: flicks and twitches
 
-// ---------- small rig helpers ----------
-const add = (node, x = 0, y = 0, z = 0) => {
-  node.rotation.x += x; node.rotation.y += y; node.rotation.z += z;
-};
-const move = (node, x = 0, y = 0, z = 0) => {
-  node.position.x += x; node.position.y += y; node.position.z += z;
-};
-const lerp = (a, b, k) => a + (b - a) * k;
-const clamp01 = (x) => Math.min(1, Math.max(0, x));
-
-function poseArm(rig, S, sh = [0, 0, 0], el = [0, 0, 0], wr = [0, 0, 0]) {
-  rig['shoulder' + S].rotation.set(sh[0], sh[1], sh[2]);
-  rig['elbow' + S].rotation.set(el[0], el[1], el[2]);
-  rig['wrist' + S].rotation.set(wr[0], wr[1], wr[2]);
-}
-function addArm(rig, S, sh = [0, 0, 0], el = [0, 0, 0], wr = [0, 0, 0]) {
-  add(rig['shoulder' + S], sh[0], sh[1], sh[2]);
-  add(rig['elbow' + S], el[0], el[1], el[2]);
-  add(rig['wrist' + S], wr[0], wr[1], wr[2]);
-}
-function lerpArm(rig, S, A, B, k) {
-  poseArm(rig, S, [0, 1, 2].map((i) => lerp(A[0][i], B[0][i], k)), [0, 1, 2].map((i) => lerp(A[1][i], B[1][i], k)), [0, 1, 2].map((i) => lerp(A[2][i], B[2][i], k)));
-}
-
-/** Bend one leg (thigh forward by a, knee back 2a, foot flat) — adds to current rotation. */
-function bendLeg(rig, S, a) {
-  if (a <= 0) return;
-  add(rig['hip' + S], -a, 0, 0);
-  add(rig['knee' + S], 2 * a, 0, 0);
-  add(rig['ankle' + S], -a, 0, 0);
-}
-/** Symmetric squat: both knees bend by a, hips drop to keep feet planted. */
-function squat(rig, a) {
-  if (a <= 0) return;
-  bendLeg(rig, 'L', a);
-  bendLeg(rig, 'R', a);
-  move(rig.hips, 0, -0.74 * (1 - cos(a)), 0);
-  add(rig.spine, a * 0.42, 0, 0);
-}
-/** Keyframe interpolation: keys = [[time, value], ...] over 0..dur. */
-function kf(t, dur, keys, loop = true, easeFn = ease.inOut) {
-  if (loop) t = ((t % dur) + dur) % dur;
-  if (t <= keys[0][0]) return keys[0][1];
-  const last = keys[keys.length - 1];
-  if (t >= last[0]) return last[1];
-  for (let i = 0; i < keys.length - 1; i++) {
-    const [t0, v0] = keys[i];
-    const [t1, v1] = keys[i + 1];
-    if (t >= t0 && t <= t1) return lerp(v0, v1, easeFn((t - t0) / Math.max(1e-6, t1 - t0)));
+/** One foot of a walk or run cycle. ph 0…1: first the foot carries, then it swings. */
+function step(ph, { stride, lift, duty, heel = 0.25, push = 0.6 }) {
+  ph = ((ph % 1) + 1) % 1;
+  if (ph < duty) {
+    const u = ph / duty;
+    return { at: [0, 0, lerp(stride / 2, -stride / 2, u)], foot: [-heel * (1 - smooth(0, 0.25, u)) + push * smooth(0.62, 1, u), 0, 0] };
   }
-  return last[1];
-}
-/** Tail helper: wave every tail joint. */
-function tailWave(rig, t, amp, speed, phase = 0, axis = 'y') {
-  rig.tail.forEach((seg, i) => {
-    const a = amp * (0.55 + i * 0.22);
-    if (axis === 'y') add(seg, 0, a * sin(speed * t - i * 0.55 + phase), 0);
-    else add(seg, a * sin(speed * t - i * 0.55 + phase), 0, 0);
-  });
+  const u = (ph - duty) / (1 - duty);
+  // the toes leave the ground softly and the heel finds it again softly
+  return { at: [0, lift * pow(sin(PI * u), 1.2), lerp(-stride / 2, stride / 2, ease.sine(u))], foot: [lerp(push, -heel, smooth(0.1, 1, u)), 0, 0], air: smooth(0, 0.45, u) * (1 - smooth(0.75, 1, u)) };
 }
 
-function restArms(rig, out = 0.18) {
-  poseArm(rig, 'L', [0.04, 0, out + 0.02], [-0.22, 0, 0.04], [0.05, 0, 0]);
-  poseArm(rig, 'R', [0.04, 0, -out - 0.02], [-0.22, 0, -0.04], [0.05, 0, 0]);
-}
-function handOnHip(rig, S) {
-  const s = S === 'L' ? 1 : -1;
-  poseArm(rig, S, [0.22, s * 0.30, s * 0.70], [-0.42, s * 0.55, s * 1.28], [-0.2, 0, s * 0.45]);
-}
-
-// =====================================================================================
-//  ACTION LIBRARY
-//  Each action: { id, title, icon, group, dur, loop, refs, update(t, rig, st) }
-//  st.eyeOpen (0..1.2) lets an action override the blink layer (default 1).
-// =====================================================================================
 export const ACTIONS = [
   // ------------------------------------------------------------- FRIENDLY
   {
     id: 'wave', title: 'Hello · Wave', icon: '👋', group: 'Friendly', dur: 1.9, loop: true, refs: [85, 129],
     update(t, rig, st) {
-      const w = TAU / this.dur;
-      restArms(rig, 0.16);
-      // right arm raised, palm to camera, waving from the elbow
-      const wave = sin(2 * w * t);
-      poseArm(rig, 'R', [-0.10, 0.10, -2.32 + 0.05 * wave], [-0.10, 0, -0.62 + 0.34 * wave], [0.10, 0.15, 0.10 + 0.16 * sin(2 * w * t + 0.7)]);
-      poseArm(rig, 'L', [0.06, 0, 0.20], [-0.30, 0, 0.06], [0.05, 0, 0]);
-      // friendly body language
-      add(rig.hips, 0, 0, 0.025 * sin(w * t));
-      add(rig.spine, 0, 0.04 * sin(w * t), -0.03 * sin(w * t));
-      add(rig.head, 0.03 * sin(2 * w * t + 0.8), 0.05 * sin(w * t), 0.075 + 0.035 * sin(w * t));
-      move(rig.hips, 0, 0.012 * sin(2 * w * t), 0);
-      add(rig.earL, 0, 0, 0.06 * sin(2 * w * t));
-      add(rig.earR, 0, 0, -0.06 * sin(2 * w * t + 0.5));
-      tailWave(rig, t, 0.24, w);
-      add(rig.tail[0], 0.05 * sin(w * t), 0, 0);
+      const w = TAU / this.dur, a = 2 * w * t;               // two waves per loop
+      const slow = sin(w * t), s = sin(a + 0.22 * sin(a));   // a touch quicker on the way out
+      stand(rig, { x: 0.045 + 0.012 * slow, dip: 0.035 + 0.008 * cos(a), rot: [0, 0.03 * slow, -0.035 - 0.010 * slow] });
+      torso(rig, -0.03 + 0.01 * cos(a), -0.06 + 0.025 * sin(a - 0.5), 0.075 + 0.022 * slow);
+      breathe(rig, sin(a - 0.8), 0.6);
+      look(rig, 0.02 + 0.020 * sin(a - 1.1), -0.05 + 0.03 * sin(w * t - 0.5), 0.085 + 0.045 * sin(a - 0.9));
+      // the elbow stays low, the forearm swings, the hand follows late
+      add(rig.clavR, 0, 0, -0.16 - 0.03 * s);
+      const th = 0.72 + 0.33 * s, hp = 0.62 + 0.50 * sin(a - 0.62 + 0.22 * sin(a - 0.62));
+      const el = [-0.625 - 0.02 * s, 0.02 + 0.015 * s, 0.10];
+      reach(rig, 'R', [el[0] - 0.40 * sin(th), el[1] + 0.40 * cos(th), el[2] + 0.12], {
+        pole: [-0.42, -1, 0.10], hand: { fingers: [-sin(hp), cos(hp), 0.10], back: [0.10, -0.08, -1] },
+      });
+      const drag = (d) => 0.07 + 0.10 * sin(a - 1.5 - d);
+      hand(rig, 'R', HANDS.open, [drag(0), drag(0.25), drag(0.5)]);
+      hang(rig, 'L', { out: 0.20 + 0.012 * slow, fwd: 0.03 * sin(a - 0.7), bend: 0.34 + 0.03 * sin(a - 1.2) });
+      const flick = bump(sin(w * t - 2.2));                  // one ear flick per loop
+      ears(rig, { L: [0.05 + 0.08 * sin(a - 1.5) + 0.24 * flick, 0.02 + 0.10 * flick], R: [0.02 + 0.11 * sin(a - 1.2), 0.05 * sin(a - 1.7)], tip: 0.8 });
+      add(rig.hair, 0.05 * sin(a - 1.4), 0, 0.13 * sin(a - 1.6));
+      wag(rig, a - 0.9, 0.30, { lift: 0.06 * slow });
+      st.face = { smile: 0.40 + 0.15 * sin(w * t - 0.4), browUp: 0.30 + 0.15 * slow };
     },
   },
   {
     id: 'idle', title: 'Idle · Breathe', icon: '🧍', group: 'Friendly', dur: 3.6, loop: true, refs: [91, 119],
-    update(t, rig) {
-      const w = TAU / this.dur;
-      const s = sin(w * t);
-      const c = sin(w * t + 0.7);
-      restArms(rig, 0.19);
-      // breathing
-      move(rig.spine, 0, 0.010 * s, 0);
-      rig.torso.scale.set(1 + 0.012 * s, 1 + 0.006 * s, 1 + 0.016 * s);
-      move(rig.shoulderL, 0, 0.007 * s, 0);
-      move(rig.shoulderR, 0, 0.007 * s, 0);
-      // relaxed sway
-      add(rig.hips, 0, 0, 0.014 * sin(w * t + 0.4));
-      move(rig.hips, 0.012 * sin(w * t + 0.4), 0, 0);
-      add(rig.spine, 0.012 * sin(w * t), 0, -0.012 * sin(w * t + 0.4));
-      add(rig.head, 0.02 * sin(w * t + 1.1), 0.07 * sin(w * t + 0.2), 0.02 * sin(w * t + 0.9));
-      addArm(rig, 'L', [0.03 * c, 0, 0.025 * s], [-0.03 * c, 0, 0], [0, 0, 0]);
-      addArm(rig, 'R', [0.03 * c, 0, -0.025 * s], [-0.03 * c, 0, 0], [0, 0, 0]);
-      add(rig.earL, 0, 0, 0.035 * sin(2 * w * t + 1.2));
-      add(rig.earR, 0, 0, -0.035 * sin(2 * w * t + 2.0));
-      tailWave(rig, t, 0.13, w, 0.5);
-      add(rig.tail[0], 0.035 * sin(w * t + 1), 0, 0);
+    update(t, rig, st) {
+      const w = TAU / this.dur, s = sin(w * t), b = sin(w * t - 0.6), l = sin(w * t - 1.3);
+      stand(rig, { x: 0.050 * s, dip: 0.030 + 0.006 * cos(2 * w * t), rot: [0, 0.03 * s, -0.035 * s] });
+      torso(rig, 0.012 * b, -0.02 * s, 0.045 * b);
+      breathe(rig, sin(2 * w * t), 1.1);
+      both((S, q) => add(rig['clav' + S], 0, 0, q * 0.025 * sin(2 * w * t - 0.4)));
+      look(rig, 0.02 * sin(2 * w * t - 0.9), 0.20 * sin(w * t - 0.5), -0.03 * l);
+      hang(rig, 'L', { out: 0.20 + 0.02 * b, fwd: 0.03 * l, bend: 0.30 + 0.04 * l });
+      hang(rig, 'R', { out: 0.20 - 0.02 * b, fwd: -0.03 * l, bend: 0.30 - 0.04 * l });
+      const tw = bump(sin(w * t + 2.6)), tw2 = bump(sin(w * t - 0.4));
+      ears(rig, { L: [0.03 + 0.26 * tw, 0.10 * tw], R: [0.03 + 0.22 * tw2, 0.08 * tw2], tip: 0.7 });
+      add(rig.hair, 0, 0, 0.05 * l);
+      wag(rig, w * t - 0.4, 0.26, { lift: 0.05 * s, curl: 0.015 * l });
+      st.face = { smile: 0.12 + 0.10 * s };
+      st.look = [0.10 * sin(w * t - 0.1), 0.02 * l];
     },
   },
   {
     id: 'nod', title: 'Yes · Nod', icon: '✅', group: 'Friendly', dur: 0.95, loop: true, refs: [91],
-    update(t, rig) {
-      const w = TAU / this.dur;
-      restArms(rig, 0.19);
-      const nod = 0.5 - 0.5 * cos(2 * w * t); // two nods per loop
-      add(rig.head, 0.30 * nod, 0, 0);
-      add(rig.neck, 0.10 * nod, 0, 0);
-      add(rig.spine, 0.05 * nod, 0, 0);
-      move(rig.hips, 0, -0.018 * nod, 0);
-      bendLeg(rig, 'L', 0.05 * nod);
-      bendLeg(rig, 'R', 0.05 * nod);
-      add(rig.browL, 0, 0, 0.05 * nod);
-      add(rig.browR, 0, 0, -0.05 * nod);
-      move(rig.browL, 0, 0.015 * nod, 0);
-      move(rig.browR, 0, 0.015 * nod, 0);
-      addArm(rig, 'L', [0.10 * nod, 0, 0.02], [-0.06 * nod, 0, 0]);
-      addArm(rig, 'R', [0.10 * nod, 0, -0.02], [-0.06 * nod, 0, 0]);
-      tailWave(rig, t, 0.14, w);
+    update(t, rig, st) {
+      const w = TAU / this.dur, a = 2 * w * t, n = 0.5 - 0.5 * cos(a), late = 0.5 - 0.5 * cos(a - 0.8);
+      stand(rig, { x: 0.012 * sin(w * t), dip: 0.030 + 0.045 * n, rot: [0.03 * n, 0, 0] });
+      torso(rig, 0.06 * n - 0.02, 0, 0.02 * sin(w * t));
+      look(rig, 0.36 * n - 0.14, 0, 0.05 * sin(w * t));
+      both((S, q) => hang(rig, S, { out: 0.21 + 0.05 * late, fwd: -0.10 * late, bend: 0.42 + 0.20 * late, pose: HANDS.soft }));
+      ears(rig, { L: [0.10 * late, 0.18 * late - 0.06], R: [0.10 * late, 0.18 * late - 0.06], tip: 0.9 });
+      add(rig.hair, 0.22 * late - 0.08, 0, 0);
+      wag(rig, w * t, 0.34, { lift: 0.06 * n });
+      st.face = { smile: 0.95, browUp: 0.75 + 0.25 * n, eyeWide: 0.30 + 0.45 * n, jaw: 0.22 * n }; // eyes stay on you
+      st.look = [0, 0.20 * n];
     },
   },
   {
     id: 'shake', title: 'No · Shake', icon: '🙅', group: 'Friendly', dur: 0.95, loop: true, refs: [91],
     update(t, rig, st) {
-      const w = TAU / this.dur;
-      restArms(rig, 0.19);
-      const sh = sin(2 * w * t);
-      add(rig.head, 0, 0.46 * sh, 0.05 * sh);
-      add(rig.neck, 0, 0.12 * sh, 0);
-      add(rig.spine, 0, 0.08 * sh, 0.02 * sh);
-      // stop palm up, wagging
-      poseArm(rig, 'R', [-0.55, 0.15, -0.55], [-1.65, 0.10, 0.55 + 0.28 * sh], [0.1, 0.2, 0.15]);
-      // stern brows
-      add(rig.browL, 0, 0, -0.16);
-      add(rig.browR, 0, 0, 0.16);
-      move(rig.browL, 0, -0.02, 0);
-      move(rig.browR, 0, -0.02, 0);
-      add(rig.earL, 0, 0, 0.05);
-      add(rig.earR, 0, 0, -0.05);
-      tailWave(rig, t, 0.10, 2 * w, PI);
+      const w = TAU / this.dur, a = 2 * w * t, s = sin(a), l = sin(a - 0.7);
+      stand(rig, { x: -0.02 + 0.012 * l, dip: 0.035, rot: [0, 0.05 * l, 0.02] });
+      torso(rig, -0.03, 0.12 * l, 0.02 * s);
+      look(rig, 0.05, 0.52 * s, 0.05 * s);
+      // stop palm, wagging against the head
+      add(rig.clavR, 0, 0, -0.06);
+      reach(rig, 'R', [-0.72 - 0.055 * l, 0.17, 0.40], { pole: [-0.8, -1, -0.1], hand: { fingers: [-0.06 - 0.32 * l, 1, 0.02], back: [0.12, -0.02, -1] } });
+      hand(rig, 'R', { ...HANDS.flat, spread: 0.10 });
+      hang(rig, 'L', { out: 0.20, fwd: 0.05 * l, bend: 0.45, pose: HANDS.soft });
+      ears(rig, { L: [0.16 + 0.10 * l, 0.14], R: [0.16 - 0.10 * l, 0.14], tip: 1 });
+      add(rig.hair, 0, 0, 0.16 * sin(a - 1.1));
+      wag(rig, w * t, 0.16, { lift: -0.10 });
+      st.face = { eyeStern: 0.75, browStern: 0.85, mouthSad: 0.42 };
+      st.look = [-0.12 * s, 0];
     },
   },
   {
     id: 'thumbsup', title: 'OK · Thumbs Up', icon: '👍', group: 'Friendly', dur: 1.6, loop: true, refs: [85],
-    update(t, rig) {
-      const w = TAU / this.dur;
-      restArms(rig, 0.18);
-      const pump = 0.5 - 0.5 * cos(2 * w * t);
-      const sway = sin(w * t);
-      // right fist up in front of the chest, pumping twice; left hand on hip
-      poseArm(rig, 'R', [-1.168 - 0.08 * pump, 0.251, -1.084], [-2.011 - 0.12 * pump, -0.372, 1.03], [0.49, 0.534, 0.241 + 0.25 * sway]);
-      handOnHip(rig, 'L');
-      add(rig.spine, -0.05 - 0.03 * pump, -0.08, 0.055 * sway);
-      add(rig.head, 0.10 * pump - 0.03, -0.06, 0.06 * sway + 0.05);
-      move(rig.hips, 0.03 * sway, 0.012 * pump, 0);
-      bendLeg(rig, 'R', 0.06 + 0.06 * pump);
-      add(rig.browL, 0, 0, 0.04 * pump + 0.05 * sway);
-      add(rig.browR, 0, 0, -0.04 * pump + 0.05 * sway);
-      tailWave(rig, t, 0.18, w);
-      add(rig.tail[0], 0.06 * sway, 0, 0);
+    update(t, rig, st) {
+      const w = TAU / this.dur, a = 2 * w * t, p = 0.5 - 0.5 * cos(a), s = sin(w * t), l = sin(a - 0.8);
+      stand(rig, { x: 0.050 + 0.018 * s, dip: 0.035 + 0.025 * (1 - p), rot: [0, 0.06, -0.045] });
+      torso(rig, -0.04 - 0.03 * p, 0.10, 0.07 + 0.015 * s);
+      look(rig, 0.05 - 0.10 * p, -0.08, 0.10 + 0.05 * s);
+      add(rig.clavR, 0, 0, -0.05 - 0.05 * p);
+      reach(rig, 'R', [-0.46, 0.05 + 0.07 * p, 0.56 + 0.04 * p], { pole: [-0.75, -1, -0.35], hand: { fingers: [0.42, 0.02 - 0.10 * l, 1], back: [-1, 0.06, 0.38] } });
+      hand(rig, 'R', HANDS.thumbUp);
+      onHip(rig, 'L', 0.01 * s);
+      const wink = smooth(0.30, 0.42, t / this.dur) * (1 - smooth(0.60, 0.70, t / this.dur));
+      ears(rig, { L: [0.10 + 0.06 * l, 0.04], R: [-0.02 + 0.06 * l, 0], tip: 0.8 });
+      add(rig.hair, 0.05 * l, 0, 0.05 * s);
+      wag(rig, a - 0.5, 0.22, { lift: 0.10 });
+      st.face = { smile: 0.75, browUp: 0.35 + 0.25 * p, blinkR: wink };
     },
   },
   {
     id: 'clap', title: 'Clap', icon: '👏', group: 'Friendly', dur: 0.9, loop: true, refs: [91, 160],
     update(t, rig, st) {
-      const w = TAU / 0.45; // one clap per 0.45 s → two per loop
-      restArms(rig, 0.16);
-      const sep = 0.5 + 0.5 * cos(w * t); // 1 = open, 0 = clap
-      // solved arm path at chest height: open → mid → closed
-      const Popen = [[-0.564, -0.221, 0.43], [-1.785, 0.109, -0.64], [0.287, 0.133, -0.574]];
-      const Pmid = [[-0.807, -0.147, 0.39], [-2.3, -0.167, -1.194], [0.183, 0.247, 0.087]];
-      const Pclose = [[-1.754, 0.137, 0.004], [-0.443, -0.554, -1.653], [0.452, -0.296, -0.201]];
-      const mirror = (p) => p.map((v) => [v[0], -v[1], -v[2]]);
-      if (sep > 0.5) {
-        const k = (sep - 0.5) * 2;
-        lerpArm(rig, 'L', Pmid, Popen, k);
-        lerpArm(rig, 'R', mirror(Pmid), mirror(Popen), k);
-      } else {
-        const k = sep * 2;
-        lerpArm(rig, 'L', Pclose, Pmid, k);
-        lerpArm(rig, 'R', mirror(Pclose), mirror(Pmid), k);
-      }
-      // bouncy delight
-      move(rig.hips, 0, 0.022 * sep, 0);
-      add(rig.spine, 0.04 + 0.05 * sep, 0, 0);
-      add(rig.head, 0.05 + 0.07 * sep, 0, 0.05 * sin(w * t + 0.8));
-      add(rig.hips, 0, 0, 0.03 * sin(w * t + 0.8));
-      bendLeg(rig, 'L', 0.06 + 0.05 * sep);
-      bendLeg(rig, 'R', 0.06 + 0.05 * sep);
-      st.eyeOpen = 0.62 + 0.15 * sep;
-      add(rig.earL, 0, 0, 0.08 * sep);
-      add(rig.earR, 0, 0, -0.08 * sep);
-      tailWave(rig, t, 0.20, 2 * w, 0.4);
+      const w = TAU / 0.45, a = w * t, sep = pow(0.5 + 0.5 * cos(a), 0.75), l = sin(a - 0.7), sw = sin(TAU * t / this.dur);
+      stand(rig, { x: 0.020 * sw, dip: 0.030 + 0.035 * (1 - sep), rot: [0, 0, -0.02 * sw] });
+      torso(rig, 0.05 - 0.05 * sep, 0, 0.03 * sw);
+      look(rig, 0.02 + 0.05 * sin(a - 1), 0.05 * sw, 0.06 * sw);
+      both((S, q) => {
+        add(rig['clav' + S], 0, q * -0.10 * (1 - sep), q * 0.05);
+        reach(rig, S, [q * (0.105 + 0.24 * sep), 0.02 + 0.03 * sep, 0.60 - 0.03 * sep], { pole: [q, -0.75, -0.15], hand: { fingers: [q * -0.10 * (1 - sep) + q * 0.16 * sep, 0.86, 0.62], back: [q, 0.02, q * 0] } });
+        hand(rig, S, HANDS.flat, [0.05 * l, 0.05 * l, 0.05 * l]);
+      });
+      ears(rig, { L: [0.05 + 0.09 * l, 0], R: [0.05 + 0.09 * l, 0], tip: 1 });
+      add(rig.hair, 0.10 * l, 0, 0);
+      wag(rig, a - 0.4, 0.26, { lift: 0.10 });
+      st.face = { smile: 1, eyeHappy: 1, browUp: 0.5, jaw: 0.42 + 0.10 * l };
     },
   },
   {
     id: 'cheer', title: 'Cheer · Hooray', icon: '🙌', group: 'Friendly', dur: 1.1, loop: true, refs: [160],
     update(t, rig, st) {
-      const w = TAU / 0.55; // two pumps / hops per loop
-      const p = w * t;
-      const hop = Math.pow(Math.abs(sin(p)), 0.8);
-      const pump = sin(p);
-      restArms(rig, 0.2);
-      // both arms overhead, pumping alternately
-      poseArm(rig, 'L', [-0.18, 0.1, 2.32 + 0.26 * pump], [-0.12, 0, 0.12 + 0.12 * pump], [0, 0, 0.1]);
-      poseArm(rig, 'R', [-0.18, -0.1, -2.32 + 0.26 * pump], [-0.12, 0, -0.12 + 0.12 * pump], [0, 0, -0.1]);
-      move(rig.root, 0, 0.075 * hop, 0);
-      squat(rig, 0.22 * (1 - hop));
-      add(rig.spine, -0.08 + 0.04 * sin(2 * p), 0.06 * pump, 0);
-      add(rig.head, -0.16 + 0.05 * sin(2 * p), 0.05 * pump, 0.04 * sin(p));
-      add(rig.earL, 0, 0, 0.10 * sin(2 * p));
-      add(rig.earR, 0, 0, -0.10 * sin(2 * p));
-      st.eyeOpen = 1.06;
-      move(rig.browL, 0, 0.03, 0); move(rig.browR, 0, 0.03, 0);
-      tailWave(rig, t, 0.30, 2 * w, 0.3);
-      add(rig.tail[0], 0.12 * hop, 0, 0);
+      const w = TAU / 0.55, a = w * t, hop = pow(abs(sin(a / 1)), 0.8) * (sin(a) > 0 ? 1 : 0), land = pow(max(0, -sin(a)), 1.5), up = max(0, sin(a)), side = sin(TAU * t / this.dur);
+      move(rig.root, 0, 0.20 * hop, 0);
+      const air = smooth(0.05, 0.5, up), tip = 0.55 * smooth(0, 0.35, up);
+      const foot = { foot: [tip, 0, 0], at: [0, -0.03 * air, 0], air };
+      stand(rig, { x: 0.02 * side, dip: 0.030 + 0.17 * land, rot: [0, 0, 0.02 * side], L: foot, R: foot });
+      torso(rig, -0.10 + 0.20 * land, 0.05 * side, 0.03 * side);
+      look(rig, -0.14 + 0.18 * land, 0.05 * side, 0.08 * side);
+      both((S, q) => {
+        const k = 0.5 + 0.5 * sin(a - 0.5 + (q > 0 ? 0 : 0.35));
+        add(rig['clav' + S], 0, 0, q * 0.42);
+        reach(rig, S, [q * (0.80 - 0.03 * k), 0.78 + 0.16 * k, 0.12], { pole: [q, -0.5, -0.4], hand: { fingers: [q * 0.35, 1, 0.05], back: [q * -0.15, 0, -1] } });
+        hand(rig, S, HANDS.open, [0.12 * (1 - k), 0.10 * (1 - k), 0.12 * (1 - k)]);
+      });
+      ears(rig, { L: [0.05 + 0.22 * land, 0.10 * hop], R: [0.05 + 0.22 * land, 0.10 * hop], tip: 1 });
+      add(rig.hair, -0.16 * hop + 0.18 * land, 0, 0);
+      wag(rig, a, 0.30, { lift: 0.18 * hop - 0.05 });
+      st.face = { smile: 1, browUp: 0.8, eyeHappy: smooth(-0.2, 0.4, sin(a)), jaw: 0.75 + 0.15 * up };
     },
   },
   {
     id: 'love', title: 'Send Love', icon: '💖', group: 'Friendly', dur: 2.6, loop: true, refs: [72, 134],
     update(t, rig, st) {
-      const w = TAU / this.dur;
-      const s = sin(w * t);
-      const pat = 0.5 - 0.5 * cos(4 * w * t);
-      restArms(rig, 0.18);
-      // both paws up beside the cheeks + hearts floating away
-      const L = [[-1.978, -0.565, 0.281], [-1.102 + 0.06 * pat, 0.402, 0.196 + 0.10 * pat], [-0.069, 0.565, -0.063]];
-      poseArm(rig, 'L', L[0], L[1], L[2]);
-      poseArm(rig, 'R', [L[0][0], -L[0][1], -L[0][2]], [L[1][0], -L[1][1], -L[1][2] + 0.10 * pat], [L[2][0], -L[2][1], -L[2][2]]);
-      add(rig.hips, 0, 0, 0.05 * s);
-      move(rig.hips, 0.025 * s, 0.012 * sin(2 * w * t), 0);
-      add(rig.spine, 0, 0, -0.07 * s);
-      add(rig.head, -0.06 + 0.03 * pat, 0.08 * s, -0.10 * s + 0.05);
-      bendLeg(rig, 'L', 0.05 + 0.04 * Math.max(0, s));
-      bendLeg(rig, 'R', 0.05 + 0.04 * Math.max(0, -s));
-      add(rig.earL, 0, 0, 0.05 * sin(2 * w * t));
-      add(rig.earR, 0, 0, -0.05 * sin(2 * w * t));
-      st.eyeOpen = 0.94;
-      tailWave(rig, t, 0.22, w);
-      // floating hearts
-      const hearts = rig.extras.hearts;
+      const w = TAU / this.dur, s = sin(w * t), l = sin(w * t - 0.7), q2 = sin(2 * w * t);
+      stand(rig, { x: 0.060 * s, dip: 0.035 + 0.012 * cos(2 * w * t), rot: [0, 0, -0.045 * s] });
+      torso(rig, -0.02, 0.03 * s, 0.075 * l);
+      look(rig, 0.02 + 0.02 * q2, 0.05 * s, -0.13 * l);
+      both((S, q) => {
+        add(rig['clav' + S], 0, 0, q * 0.12);
+        reach(rig, S, [q * 0.425, -0.17 + 0.012 * q2, 0.495], { space: rig.head, pole: [q * 0.8, -1, 0], hand: { fingers: [q * 0.10, 1, -0.22], back: [q * 0.80, 0.05, 0.62] } });
+        hand(rig, S, HANDS.soft, [0.04 * q2, 0.04 * q2, 0.04 * q2]);
+      });
+      ears(rig, { L: [0.08 + 0.05 * q2, 0.05], R: [0.08 - 0.05 * q2, 0.05], tip: 1 });
+      add(rig.hair, 0, 0, 0.08 * l);
+      wag(rig, 2 * w * t, 0.22, { lift: 0.08 });
+      rig.extras.blush.visible = true;
+      st.face = { smile: 0.9, eyeHappy: smooth(-0.35, 0.25, sin(w * t + 0.6)), browUp: 0.45 };
+      // hearts rise beside the head and drift outwards
       rig.extras.heartsGroup.visible = true;
-      const xs = [-0.72, 0.72, -1.05, 1.05, 0.30];
-      for (let i = 0; i < hearts.length; i++) {
-        const h = hearts[i];
-        const ph = ((t / this.dur) + i / hearts.length) % 1;
+      const xs = [-0.78, 0.82, -1.05, 1.08, 0.40];
+      rig.extras.hearts.forEach((h, i) => {
+        const p = (t / this.dur + i / 5) % 1, sway = sin(TAU * p * 1.5 + i * 1.7);
         h.visible = true;
-        const sway = sin(TAU * ph * 1.5 + i * 1.7);
-        h.position.set(xs[i] * (1 + 0.30 * ph) + 0.07 * sway, 2.92 + ph * 1.0, 0.55 + 0.1 * cos(i * 2.2));
-        const sc = (0.32 + 0.68 * sin(PI * Math.min(1, ph * 1.25))) * (i % 2 ? 0.75 : 1.0);
-        h.scale.setScalar(Math.max(0.001, sc));
-        h.rotation.set(0, 0.25 * sway, 0.30 * sin(TAU * ph + i));
-      }
+        h.position.set(xs[i] * (0.92 + 0.30 * p) + 0.07 * sway, 2.30 + p * 1.30, 0.55 + 0.1 * cos(i * 2.2));
+        h.scale.setScalar(max(0.001, sin(PI * min(1, p * 1.02)) * (i % 2 ? 0.72 : 0.95)));
+        h.rotation.set(0, 0.25 * sway, 0.30 * sin(TAU * p + i));
+      });
     },
   },
 
@@ -291,236 +196,180 @@ export const ACTIONS = [
   {
     id: 'jump', title: 'Jump for Joy', icon: '🦘', group: 'Motion', dur: 1.25, loop: true, refs: [160],
     update(t, rig, st) {
-      const D = this.dur;
-      restArms(rig, 0.18);
-      // phases: 0–0.22 crouch, 0.22–0.80 airborne, 0.80–1.25 land & recover
-      const airT = clamp01((t - 0.26) / 0.50);
-      const air = t >= 0.26 && t <= 0.76 ? 4 * airT * (1 - airT) : 0;
-      const crouch = kf(t, D, [[0, 0], [0.2, 0.62], [0.28, 0.04], [0.76, 0.03], [0.86, 0.58], [1.05, 0.06], [D, 0]]);
-      const up = kf(t, D, [[0, 0.12], [0.2, -0.22], [0.32, 1], [0.70, 1], [0.86, 0.05], [D, 0.12]]);
-      squat(rig, Math.max(0, crouch));
-      move(rig.root, 0, 0.58 * air, 0);
-      // arms: swing back then throw up in a V
-      rig.shoulderL.rotation.z = 0.20 + up * 2.35;
-      rig.shoulderR.rotation.z = -0.20 - up * 2.35;
-      add(rig.shoulderL, -0.15 - 0.25 * up, 0, 0);
-      add(rig.shoulderR, -0.15 - 0.25 * up, 0, 0);
-      add(rig.elbowL, -0.1, 0, 0.15 * up);
-      add(rig.elbowR, -0.1, 0, -0.15 * up);
-      // legs tuck in the air, toes point
-      add(rig.hipL, -0.42 * air, 0, 0.10 * air);
-      add(rig.hipR, -0.42 * air, 0, -0.10 * air);
-      add(rig.kneeL, 0.75 * air, 0, 0);
-      add(rig.kneeR, 0.75 * air, 0, 0);
-      add(rig.ankleL, 0.45 * air, 0, 0);
-      add(rig.ankleR, 0.45 * air, 0, 0);
-      add(rig.spine, -0.05 * air, 0, 0);
-      add(rig.head, -0.16 * air + 0.03, 0, 0);
-      st.eyeOpen = 1 + 0.06 * air;
-      add(rig.earL, 0.10 * air, 0, 0.05 + 0.16 * air);
-      add(rig.earR, 0.10 * air, 0, -0.05 - 0.16 * air);
-      // tail whips up in the air
-      add(rig.tail[0], 0.35 * air + 0.1 * crouch, 0, 0);
-      rig.tail.forEach((seg, i) => { if (i > 0) add(seg, -0.12 * air, 0, 0); });
-      tailWave(rig, t, 0.10, 8);
+      const D = this.dur, k = clamp01((t - 0.27) / 0.54), fly = t > 0.27 && t < 0.81, air = fly ? 4 * k * (1 - k) : 0;
+      const crouch = kf(t, D, [[0, 0.05], [0.18, 1], [0.27, 0], [0.80, 0], [0.90, 0.85], [1.12, 0.05], [D, 0.05]], ease.sine);
+      const arms = kf(t, D, [[0, 0], [0.15, -0.35], [0.42, 1], [0.70, 1], [0.95, 0.05], [D, 0]], ease.sine);
+      const open = kf(t, D, [[0, 0.2], [0.20, 0], [0.36, 1], [0.78, 1], [0.92, 0.3], [D, 0.2]]);
+      move(rig.root, 0, 0.46 * air, 0);
+      const tuck = smooth(0.15, 0.7, air), tip = kf(t, D, [[0, 0], [0.19, 0], [0.28, 0.75], [0.44, 0.30], [0.66, 0.30], [0.80, 0.35], [0.88, 0], [D, 0]]);
+      const free = smooth(0, 0.22, k) * (1 - smooth(0.86, 1, k));
+      const f = (q) => ({ at: [q * 0.05 * tuck, 0.26 * tuck, -0.20 * tuck], foot: [tip, 0, 0], air: free, out: 0.3 });
+      stand(rig, { dip: 0.030 + 0.26 * crouch, z: -0.05 * crouch, rot: [0.18 * crouch, 0, 0], L: f(1), R: f(-1) });
+      torso(rig, 0.34 * crouch - 0.12 * tuck, 0, 0);
+      look(rig, -0.24 * crouch - 0.10 * tuck, 0, 0);
+      both((S, q) => {
+        const u = max(0, arms), back = max(0, -arms);
+        add(rig['clav' + S], 0, 0, q * 0.36 * u);
+        const lo = [q * (0.58 + 0.10 * back), -0.48 + 0.14 * back, 0.05 - 0.45 * back], hi = [q * 0.86, 0.80, 0.12], mid = [q * 0.95, 0.10, 0.15];
+        const p = mix3(mix3(lo, mid, u), mix3(mid, hi, u), u);
+        reach(rig, S, p, { pole: [q, -0.5, -0.6], hand: { fingers: turn([q * 0.1, -1, 0.12], [q * 1.3, 0, 0.3], [q * 0.45, 1, 0.12], u), back: turn([q, 0, 0.05], [q * 0.2, 1, -0.4], [q * -0.1, 0, -1], u) } });
+        hand(rig, S, blendHand(HANDS.soft, HANDS.open, open));
+      });
+      ears(rig, { L: [0.05 + 0.35 * crouch - 0.05 * tuck, 0.28 * (fly ? 1 - k : 0)], R: [0.05 + 0.35 * crouch - 0.05 * tuck, 0.28 * (fly ? 1 - k : 0)], tip: 1 });
+      add(rig.hair, 0.25 * crouch - 0.25 * tuck, 0, 0);
+      wag(rig, TAU * t / D, 0.10, { lift: -0.42 * tuck + 0.25 * crouch, curl: 0.10 * tuck });
+      st.face = { smile: 1, browUp: 0.3 + 0.6 * tuck, eyeHappy: smooth(0.3, 0.7, tuck), eyeSquint: 0.5 * crouch, jaw: 0.25 + 0.65 * tuck };
     },
   },
   {
     id: 'dance', title: 'Dance', icon: '🕺', group: 'Motion', dur: 2.4, loop: true, refs: [160, 87],
     update(t, rig, st) {
-      const w = TAU / 1.2; // one sway per 1.2 s (two per loop)
-      const sw = sin(w * t);
-      const beat = Math.abs(sin(TAU * t / 0.6)); // bounce every 0.6 s
-      restArms(rig, 0.18);
-      // hip sway & bounce
-      add(rig.hips, 0, 0.10 * sw, 0.11 * sw);
-      move(rig.hips, 0.055 * sw, -0.055 + 0.05 * beat, 0);
-      add(rig.spine, 0.03, -0.12 * sw, -0.15 * sw);
-      add(rig.head, 0.04 * sin(2 * w * t), 0.16 * sw, 0.12 * sw);
-      // alternating arm pumps
-      rig.shoulderL.rotation.set(-0.15 - 0.35 * sw, 0, 1.20 + 1.25 * sw);
-      rig.elbowL.rotation.set(-0.35 - 0.35 * sw, 0, -0.55 - 0.55 * sw);
-      rig.wristL.rotation.set(0, 0, 0.2 * sin(TAU * t / 0.6));
-      rig.shoulderR.rotation.set(-0.15 + 0.35 * sw, 0, -1.20 + 1.25 * sw);
-      rig.elbowR.rotation.set(-0.35 + 0.35 * sw, 0, 0.55 - 0.55 * sw);
-      rig.wristR.rotation.set(0, 0, -0.2 * sin(TAU * t / 0.6));
-      // leg bounce, weight on the sway side
-      const aL = 0.06 + 0.22 * Math.max(0, sw) + 0.10 * (1 - beat);
-      const aR = 0.06 + 0.22 * Math.max(0, -sw) + 0.10 * (1 - beat);
-      bendLeg(rig, 'L', aL);
-      bendLeg(rig, 'R', aR);
-      add(rig.hipL, 0, 0, 0.05); add(rig.hipR, 0, 0, -0.05);
-      st.eyeOpen = 0.82 + 0.16 * beat;
-      add(rig.earL, 0, 0, 0.12 * sin(2 * w * t + 0.4));
-      add(rig.earR, 0, 0, -0.12 * sin(2 * w * t + 0.4));
-      tailWave(rig, t, 0.34, w, 0.2);
-      add(rig.tail[0], 0.10 * sin(2 * w * t), 0, 0.10 * sw);
+      const w = TAU / 1.2, a = w * t, s = sin(a), beat = 0.5 - 0.5 * cos(2 * a), l = sin(a - 0.6), l2 = sin(a - 1.1), big = sin(a / 2);
+      const heel = (q) => 0.45 * smooth(0.15, 0.9, -q * s);  // the free heel lifts
+      stand(rig, { x: 0.115 * s, dip: 0.060 + 0.060 * beat, rot: [0.02, 0.16 * s, -0.13 * s], L: { foot: [heel(1), 0.10, 0], out: 0.35 }, R: { foot: [heel(-1), -0.10, 0], out: 0.35 } });
+      torso(rig, 0.02, -0.26 * l, 0.20 * l);
+      breathe(rig, beat, 0.6);
+      look(rig, 0.05 * sin(2 * a - 0.5), 0.16 * s, -0.14 * l2);
+      both((S, q) => {
+        const u = 0.5 + 0.5 * q * l;                         // one arm up, the other down, swapping
+        add(rig['clav' + S], 0, 0, q * (0.02 + 0.30 * u));
+        reach(rig, S, [q * lerp(0.52, 0.80, u), lerp(-0.22, 0.66, u), lerp(0.42, 0.22, u)], { pole: [q, -0.8, -0.35], hand: { fingers: [q * lerp(-0.45, 0.25, u), lerp(0.35, 1, u), lerp(0.8, 0.1, u)], back: [q * lerp(1, 0.2, u), lerp(0.2, 0, u), lerp(0.3, -1, u)] } });
+        hand(rig, S, blendHand(HANDS.hold, HANDS.point, smooth(0.45, 0.85, u)));
+      });
+      ears(rig, { L: [0.06 + 0.12 * l2, 0.06 * beat], R: [0.06 - 0.12 * l2, 0.06 * beat], tip: 1 });
+      add(rig.hair, 0.06 * sin(2 * a - 1), 0, 0.14 * l2);
+      wag(rig, a + PI - 0.3, 0.34, { lift: 0.10 * beat });
+      st.face = { smile: 0.95, browUp: 0.3 + 0.4 * beat, eyeHappy: smooth(0.2, 0.7, big), jaw: 0.18 + 0.22 * beat };
     },
   },
   {
     id: 'run', title: 'Run', icon: '🏃', group: 'Motion', dur: 0.72, loop: true, refs: [80],
     update(t, rig, st) {
-      const w = TAU / this.dur;
-      const ph = w * t;
-      restArms(rig, 0.18);
-      // legs
-      rig.hipL.rotation.set(-0.22 - 0.80 * sin(ph), 0, 0.03);
-      rig.kneeL.rotation.set(0.42 + 0.85 * (0.5 + 0.5 * cos(ph - 0.7)), 0, 0);
-      rig.ankleL.rotation.set(-0.20 + 0.28 * sin(ph), 0.06, 0);
-      const pr = ph + PI;
-      rig.hipR.rotation.set(-0.22 - 0.80 * sin(pr), 0, -0.03);
-      rig.kneeR.rotation.set(0.42 + 0.85 * (0.5 + 0.5 * cos(pr - 0.7)), 0, 0);
-      rig.ankleR.rotation.set(-0.20 + 0.28 * sin(pr), -0.06, 0);
-      // body bob & lean
-      add(rig.hips, 0.14, 0, 0.05 * sin(ph));
-      move(rig.hips, 0, -0.03 + 0.055 * cos(2 * ph), 0);
-      add(rig.spine, 0.16, 0.10 * sin(ph), 0);
-      add(rig.head, -0.16, -0.06 * sin(ph), 0.03 * sin(ph));
-      // opposite arm swing, elbows bent
-      rig.shoulderL.rotation.set(0.10 + 0.95 * sin(ph), 0, 0.26);
-      rig.elbowL.rotation.set(-1.25 - 0.30 * sin(ph), 0, 0.05);
-      rig.wristL.rotation.set(0.05, 0, 0);
-      rig.shoulderR.rotation.set(0.10 - 0.95 * sin(ph), 0, -0.26);
-      rig.elbowR.rotation.set(-1.25 + 0.30 * sin(ph), 0, -0.05);
-      rig.wristR.rotation.set(0.05, 0, 0);
-      // ears & tail stream behind
-      add(rig.earL, 0.16, 0, -0.08); add(rig.earR, 0.16, 0, 0.08);
-      add(rig.tail[0], 0.26, 0.15 * sin(ph), 0);
-      rig.tail.forEach((seg, i) => { if (i > 0) add(seg, 0.16, 0.14 * sin(2 * ph - i * 0.7), 0); });
-      st.eyeOpen = 1;
+      const u = t / this.dur, a = TAU * u, g = { stride: 0.95, lift: 0.40, duty: 0.36, heel: 0.10, push: 0.95 }, L = step(u, g), R = step(u + 0.5, g);
+      const bob = cos(2 * a - 0.9), s = sin(a), l = sin(a - 0.5);
+      move(rig.root, 0, 0.045 + 0.055 * -bob, 0);
+      L.at[0] = -0.10; R.at[0] = 0.10;
+      stand(rig, { dip: 0.085 - 0.02 * bob, z: 0.02, rot: [0.16, -0.16 * cos(a), 0.04 * s], L, R });
+      torso(rig, 0.24 + 0.03 * bob, 0.34 * cos(a), -0.04 * s);
+      look(rig, -0.30 + 0.05 * sin(2 * a), -0.18 * cos(a), 0.03 * s);
+      both((S, q) => {
+        const k = q * cos(a);                                // opposite to the leg of the same side
+        reach(rig, S, [q * lerp(0.66, 0.38, smooth(0.35, 1, -k)), lerp(-0.10, 0.12, 0.5 - 0.5 * k), 0.16 - 0.44 * k], { pole: [q * 0.75, -0.35, -1], hand: { fingers: [q * -0.35, 0.45 - 0.35 * k, 0.8], back: [q, 0.1, 0.15] } });
+        hand(rig, S, HANDS.fist);
+      });
+      ears(rig, { L: [0.10, 0.36 + 0.08 * bob], R: [0.10, 0.36 + 0.08 * bob], tip: 0.7 });
+      add(rig.hair, 0.22 + 0.10 * sin(2 * a - 1), 0, 0);
+      wag(rig, a - 0.4, 0.20, { lift: 0.22 + 0.10 * bob, curl: 0.06, side: 0.85 }); // it trails behind
+      st.face = { smile: 0.55, browStern: 0.25, browUp: 0.2, jaw: 0.30 + 0.08 * bob };
     },
   },
   {
     id: 'walk', title: 'Walk', icon: '🚶', group: 'Motion', dur: 1.15, loop: true, refs: [80],
     update(t, rig, st) {
-      const w = TAU / this.dur;
-      const ph = w * t;
-      restArms(rig, 0.18);
-      rig.hipL.rotation.set(-0.10 - 0.42 * sin(ph), 0, 0.04);
-      rig.kneeL.rotation.set(0.16 + 0.42 * Math.max(0, cos(ph - 0.5)), 0, 0);
-      rig.ankleL.rotation.set(-0.10 + 0.16 * sin(ph), 0.06, 0);
-      const pr = ph + PI;
-      rig.hipR.rotation.set(-0.10 - 0.42 * sin(pr), 0, -0.04);
-      rig.kneeR.rotation.set(0.16 + 0.42 * Math.max(0, cos(pr - 0.5)), 0, 0);
-      rig.ankleR.rotation.set(-0.10 + 0.16 * sin(pr), -0.06, 0);
-      move(rig.hips, 0.028 * sin(ph), 0.022 * Math.abs(sin(ph)) - 0.012, 0);
-      add(rig.hips, 0.04, 0.06 * sin(ph), 0.05 * sin(ph));
-      add(rig.spine, 0.05, -0.10 * sin(ph), -0.04 * sin(ph));
-      add(rig.head, -0.03, 0.04 * sin(ph), 0.03 * sin(ph));
-      rig.shoulderL.rotation.set(0.05 + 0.48 * sin(ph), 0, 0.22);
-      rig.elbowL.rotation.set(-0.38 - 0.18 * sin(ph), 0, 0.04);
-      rig.shoulderR.rotation.set(0.05 - 0.48 * sin(ph), 0, -0.22);
-      rig.elbowR.rotation.set(-0.38 + 0.18 * sin(ph), 0, -0.04);
-      add(rig.earL, 0, 0, 0.05 * sin(2 * ph)); add(rig.earR, 0, 0, -0.05 * sin(2 * ph));
-      tailWave(rig, t, 0.20, w, 0.2);
-      add(rig.tail[0], 0.08, 0, 0.08 * sin(ph));
+      const u = t / this.dur, a = TAU * u, g = { stride: 0.56, lift: 0.13, duty: 0.58, heel: 0.32, push: 0.55 }, L = step(u, g), R = step(u + 0.5, g);
+      const s = sin(a), c = cos(a), bob = cos(2 * a - 0.35);
+      L.at[0] = -0.07; R.at[0] = 0.07;
+      stand(rig, { x: 0.045 * sin(a - 0.3), dip: 0.050 + 0.018 * bob, rot: [0.02, -0.12 * c, -0.05 * s], L, R });
+      torso(rig, 0.03, 0.22 * c, 0.055 * s);
+      look(rig, 0.01 + 0.02 * bob, -0.10 * c, -0.025 * s);
+      both((S, q) => {
+        const k = q * cos(a - 0.15);
+        const f = k > 0 && q > 0 ? 0.26 : 0.50;              // the left hand stays clear of the tail
+        hang(rig, S, { out: 0.24, fwd: f * k - 0.05, bend: 0.42 - 0.26 * k, turn: 0.45, pose: HANDS.soft });
+      });
+      ears(rig, { L: [0.04 + 0.05 * bob, 0.05], R: [0.04 + 0.05 * bob, 0.05], tip: 1 });
+      add(rig.hair, 0.06 * sin(2 * a - 1.2), 0, 0.04 * s);
+      wag(rig, a - 0.6, 0.26, { lift: 0.04 * bob, side: 0.78 });
+      st.face = { smile: 0.35, browUp: 0.15 };
+      st.look = [0.05 * s, 0];
     },
   },
   {
     id: 'spin', title: 'Spin', icon: '🌀', group: 'Motion', dur: 1.5, loop: true, refs: [160],
     update(t, rig, st) {
-      const D = this.dur;
-      const u = (t % D) / D;
-      const k = ease.inOut(u);
-      const lift = sin(PI * u);
-      restArms(rig, 0.18);
+      const u = (t % this.dur) / this.dur, k = smooth(0.16, 0.86, u), v = sin(PI * clamp01((u - 0.16) / 0.70)), wind = kf(u, 1, [[0, 0], [0.13, 1], [0.24, 0], [0.86, 0], [0.93, -0.6], [1, 0]]);
       rig.root.rotation.y = TAU * k;
-      move(rig.root, 0, 0.06 * lift, 0);
-      // arms out then gathered
-      rig.shoulderL.rotation.set(-0.10, 0, 0.55 + 0.95 * lift);
-      rig.elbowL.rotation.set(-0.15, 0, 0.25 - 0.15 * lift);
-      rig.shoulderR.rotation.set(-0.10, 0, -0.55 - 0.95 * lift);
-      rig.elbowR.rotation.set(-0.15, 0, -0.25 + 0.15 * lift);
-      add(rig.spine, -0.05 * lift, 0, 0.06 * sin(TAU * u));
-      add(rig.head, -0.05 * lift, 0.20 * sin(TAU * u), 0.05 * sin(TAU * u));
-      // tiptoe
-      add(rig.ankleL, 0.22 * lift, 0, 0); add(rig.ankleR, 0.22 * lift, 0, 0);
-      add(rig.kneeL, 0.10 * lift, 0, 0); add(rig.kneeR, 0.10 * lift, 0, 0);
-      add(rig.hipL, -0.15 * lift, 0, 0.02); add(rig.hipR, -0.15 * lift, 0, -0.02);
-      // tail swings out with the spin
-      add(rig.tail[0], 0.25 * lift, 0.55 * sin(TAU * u), 0);
-      rig.tail.forEach((seg, i) => { if (i > 0) add(seg, 0, 0.20 * sin(TAU * u - i * 0.6), 0.12 * lift); });
-      add(rig.earL, 0, 0, 0.10 * lift); add(rig.earR, 0, 0, -0.10 * lift);
+      const lift = smooth(0.05, 0.6, v), foot = { foot: [0.75 * lift, 0, 0] };
+      stand(rig, { dip: 0.035 + 0.10 * abs(wind) - 0.028 * lift, rot: [0, -0.25 * wind, 0], L: { ...foot, at: [-0.13 * lift, 0, 0] }, R: { ...foot, at: [0.13 * lift, 0, -0.03 * lift] } });
+      torso(rig, 0.05 * abs(wind) - 0.05 * lift, -0.45 * wind, 0);
+      look(rig, -0.05 * lift, -0.20 * wind + 0.35 * v * (0.5 - k), 0.05 * v);
+      both((S, q) => {
+        const o = kf(u, 1, [[0, 0], [0.24, 1], [0.48, 0.82], [0.74, 1], [1, 0]], ease.sine);
+        add(rig['clav' + S], 0, 0, q * 0.10 * o);
+        reach(rig, S, mix3([q * 0.60, -0.42, 0.14], [q * 1.02, 0.30, 0.05], o), { pole: [q * 0.9, -0.8, -0.5], hand: { fingers: [q * lerp(0.15, 1, o), lerp(-1, 0.12, o), 0.12], back: [q * lerp(1, 0.05, o), lerp(0.1, 1, o), 0] } });
+        hand(rig, S, blendHand(HANDS.soft, HANDS.open, o));
+      });
+      ears(rig, { L: [0.05 + 0.24 * v, 0.05], R: [0.05 + 0.24 * v, 0.05], tip: 1 });
+      add(rig.hair, 0, 0, -0.35 * v);
+      rig.tail.forEach((g, i) => { g.rotation.y += 0.06 - 0.15 * v - 0.10 * wind; g.rotation.x += (i === 0 ? 0.20 : 0.02) * v; });
+      st.face = { smile: 0.9, eyeHappy: smooth(0.35, 0.75, v), browUp: 0.4, jaw: 0.35 * v };
     },
   },
   {
     id: 'stretch', title: 'Wake-Up Stretch', icon: '🙆', group: 'Motion', dur: 2.8, loop: true, refs: [119],
     update(t, rig, st) {
-      const D = this.dur;
-      restArms(rig, 0.18);
-      const up = kf(t, D, [[0, 0], [0.55, 1], [1.55, 1.04], [2.1, 0.02], [D, 0]]);
-      const sway = sin((TAU / D) * t) * up;
-      rig.shoulderL.rotation.set(-0.2 * up, 0.12 * up, 0.20 + up * 2.55);
-      rig.shoulderR.rotation.set(-0.2 * up, -0.12 * up, -0.20 - up * 2.55);
-      rig.elbowL.rotation.set(-0.15 * up, 0, 0.12 * up);
-      rig.elbowR.rotation.set(-0.15 * up, 0, -0.12 * up);
-      rig.wristL.rotation.set(0, 0, 0.15 * up);
-      rig.wristR.rotation.set(0, 0, -0.15 * up);
-      add(rig.spine, -0.20 * up, 0, 0.10 * sway);
-      add(rig.hips, 0, 0, -0.07 * sway);
-      move(rig.hips, 0, 0.028 * up, 0);
-      add(rig.head, -0.26 * up, 0, 0.08 * sway);
-      add(rig.ankleL, 0.16 * up, 0, 0);
-      add(rig.ankleR, 0.16 * up, 0, 0);
-      st.eyeOpen = 1 - 0.88 * Math.min(1, up * 1.3);
-      add(rig.browL, 0, 0, 0.10 * up); add(rig.browR, 0, 0, -0.10 * up);
-      add(rig.tail[0], 0.32 * up, 0.16 * sway, 0);
-      tailWave(rig, t, 0.12, TAU / 1.4, 0.2);
-      add(rig.earL, 0, 0, 0.10 * up); add(rig.earR, 0, 0, -0.10 * up);
+      const D = this.dur, up = kf(t, D, [[0, 0], [0.75, 1], [1.75, 1], [2.35, 0], [D, 0]], ease.sine), sway = sin(TAU * (t - 0.55) / 1.4) * smooth(0.6, 1, up), after = bump(sin(TAU * (t - 1.95) / D));
+      stand(rig, { x: 0.05 * sway, dip: 0.035 - 0.030 * up + 0.05 * after, rot: [-0.05 * up, 0, -0.05 * sway], L: { foot: [0.45 * up, 0, 0] }, R: { foot: [0.45 * up, 0, 0] } });
+      torso(rig, -0.26 * up + 0.10 * after, 0, 0.16 * sway);
+      breathe(rig, up, 2);
+      look(rig, -0.28 * up + 0.14 * after, 0, 0.10 * sway);
+      both((S, q) => {
+        add(rig['clav' + S], 0, 0, q * 0.52 * up);
+        const lo = [q * 0.50, -0.45, 0.08], mid = [q * 0.80, 0.25, 0.35], hi = [q * 0.80, 1.00, 0.02];
+        reach(rig, S, mix3(mix3(lo, mid, up), mix3(mid, hi, up), up), { pole: [q, -0.2, -0.3], hand: { fingers: turn([q * 0.1, -1, 0.1], [q * 1.1, 0, 0.6], [q * -0.15, 1, 0.1], up), back: turn([q, 0, 0], [q * 0.2, 1, -0.4], [q * -0.35, 0, -1], up) } });
+        hand(rig, S, blendHand(HANDS.soft, HANDS.fist, smooth(0.3, 0.9, up)));
+      });
+      ears(rig, { L: [0.04 + 0.30 * up, 0.18 * up], R: [0.04 + 0.30 * up, 0.18 * up], tip: 1 });
+      add(rig.hair, -0.10 * up, 0, 0.10 * sway);
+      wag(rig, TAU * t / 1.4, 0.10, { lift: -0.30 * up, curl: -0.10 * up });
+      st.eyeOpen = 1 - smooth(0.25, 0.7, up);
+      st.face = { smile: 0.25 + 0.5 * (1 - up), browUp: 0.7 * up, jaw: 0.95 * smooth(0.45, 0.95, up) * (1 - smooth(1.45, 2.0, t)) };
     },
   },
   {
     id: 'peek', title: 'Peek-a-Boo', icon: '🙈', group: 'Motion', dur: 2.2, loop: true, refs: [129, 130],
     update(t, rig, st) {
-      const D = this.dur;
-      restArms(rig, 0.18);
-      const cover = kf(t, D, [[0, 1], [0.50, 1], [0.82, 0.02], [1.45, 0.02], [1.8, 1], [D, 1]]);
-      const open = 1 - cover;
-      // hands over eyes → arms flung wide
-      const A = [[-2.0, -0.688, 0.0], [-0.861, 0.002, 0.007], [0.133, -0.322, 0.016]];
-      const B = [[-0.20, 0.0, 1.60], [-0.25, 0, 0.30], [0, 0, 0.15]];
-      const mirror = (p) => p.map((v) => [v[0], -v[1], -v[2]]);
-      lerpArm(rig, 'L', A, B, open);
-      lerpArm(rig, 'R', mirror(A), mirror(B), open);
-      add(rig.hips, 0, 0, 0.09 * open * sin(TAU * t / 0.45));
-      move(rig.hips, 0, 0.035 * open + 0.012 * cover * sin(TAU * t * 2), 0);
-      add(rig.spine, 0.06 * cover - 0.05 * open, 0.10 * open * sin(TAU * t / 1.1), 0.08 * open * sin(TAU * t / 0.45));
-      add(rig.head, 0.14 * cover - 0.05 * open, 0.12 * open * sin(TAU * t / 1.1), 0.14 * open * sin(TAU * t / 0.45));
-      add(rig.earL, 0, 0, 0.10 * open); add(rig.earR, 0, 0, -0.10 * open);
-      bendLeg(rig, 'L', 0.06 + 0.12 * cover); bendLeg(rig, 'R', 0.06 + 0.12 * cover);
-      st.eyeOpen = 0.10 + 1.02 * open;
-      move(rig.browL, 0, 0.03 * open, 0); move(rig.browR, 0, 0.03 * open, 0);
-      tailWave(rig, t, 0.16 + 0.16 * open, TAU / 0.9, 0.3);
+      const D = this.dur, o = kf(t, D, [[0, 0], [0.55, 0], [0.80, 1.08], [0.95, 1], [1.52, 1], [1.86, 0], [D, 0]], ease.sine), c = clamp01(1 - o), w = sin(TAU * t / 0.44) * smooth(0.7, 1, o), hum = sin(TAU * t / 0.55) * c;
+      stand(rig, { x: 0.03 * w, dip: 0.035 + 0.11 * c, rot: [0.05 * c, 0, -0.03 * w] });
+      torso(rig, 0.12 * c - 0.09 * o, 0, 0.05 * w);
+      look(rig, 0.10 * c - 0.08 * o, 0.03 * hum, 0.08 * w + 0.03 * hum);
+      both((S, q) => {
+        add(rig['clav' + S], 0, q * -0.10 * c, q * (0.22 * c + 0.12 * o));
+        reach(rig, S, mix3([q * 0.245, 0.10, 0.70], [q * 0.98, 0.26, 0.42], o), { space: rig.head, pole: [q, -1.1, -0.1], hand: { fingers: [q * lerp(-0.10, 0.75, o), 1, lerp(-0.12, 0.10, o)], back: turn([q * 0.35, 0.05, 1], [q * 1.5, 0.1, 0], [q * 0.05, 0.05, -1], clamp01(o)) } });
+        hand(rig, S, blendHand(HANDS.flat, HANDS.open, clamp01(o)));
+      });
+      ears(rig, { L: [0.16 * c + 0.05 * w, 0.18 * c], R: [0.16 * c - 0.05 * w, 0.18 * c], tip: 1 });
+      add(rig.hair, -0.14 * o + 0.10 * c, 0, 0.08 * w);
+      wag(rig, TAU * t / 0.55, 0.18 + 0.12 * o, { lift: 0.10 * o });
+      st.eyeOpen = o > 0.5 ? 1 + 0.2 * smooth(0.5, 1, o) : 1;
+      st.face = { smile: 0.55 + 0.45 * o, browUp: 0.25 + 0.75 * o, jaw: 0.65 * smooth(0.45, 1, o), eyeHappy: c > 0.8 ? 1 : smooth(0.55, 0.8, c) };
     },
   },
   {
     id: 'sit', title: 'Sit & Rest', icon: '🛋️', group: 'Motion', dur: 3.2, loop: true, refs: [152, 145, 156],
     update(t, rig, st) {
-      const w = TAU / this.dur;
-      const s = sin(w * t);
-      restArms(rig, 0.18);
-      // drop onto the floor, legs stretched forward
-      rig.hips.position.y = 0.455;
-      rig.hips.position.z = -0.12;
-      rig.hipL.rotation.set(-1.42, 0, 0.20);
-      rig.hipR.rotation.set(-1.42, 0, -0.20);
-      rig.kneeL.rotation.set(0.30 + 0.03 * s, 0, 0);
-      rig.kneeR.rotation.set(0.30 - 0.03 * s, 0, 0);
-      rig.ankleL.rotation.set(0.30, 0.10, 0.12);
-      rig.ankleR.rotation.set(0.30, -0.10, -0.12);
-      // arms rest on the ground beside the hips
-      poseArm(rig, 'L', [0.30, 0.15, 0.52], [-0.18, 0, 0.10], [0.25, 0, 0.0]);
-      poseArm(rig, 'R', [0.30, -0.15, -0.52], [-0.18, 0, -0.10], [0.25, 0, 0.0]);
-      add(rig.spine, -0.12 + 0.03 * s, 0, 0.025 * s);
-      add(rig.head, 0.04 + 0.02 * s, 0.06 * sin(w * t + 1), 0.04 * sin(w * t + 0.5));
-      rig.torso.scale.set(1 + 0.012 * s, 1 + 0.006 * s, 1 + 0.016 * s);
-      // tail curls around to the side on the floor
-      rig.tail[0].rotation.set(0.55, 0.35 + 0.10 * s, 0);
-      rig.tail[1].rotation.set(-0.15, 0.25 + 0.10 * sin(w * t - 0.5), 0);
-      rig.tail[2].rotation.set(0.10, 0.20 + 0.10 * sin(w * t - 1.0), 0);
-      rig.tail[3].rotation.set(-0.25, 0.10 + 0.08 * sin(w * t - 1.5), 0);
-      rig.tail[4].rotation.set(-0.20, 0.08 * sin(w * t - 2.0), 0);
-      add(rig.earL, 0, 0, 0.03 * sin(2 * w * t)); add(rig.earR, 0, 0, -0.03 * sin(2 * w * t + 0.6));
+      const w = TAU / this.dur, s = sin(w * t), l = sin(w * t - 0.8), tap = sin(2 * w * t);
+      move(rig.hips, 0, -0.665, -0.20);
+      add(rig.hips, -0.10, 0, 0.015 * s);
+      both((S, q) => {
+        rig['hip' + S].rotation.set(-1.30, q * 0.22, q * 0.05);
+        rig['knee' + S].rotation.set(0.34 + 0.02 * q * s, 0, 0);
+        rig['ankle' + S].rotation.set(-0.34 + 0.10 * tap * (q > 0 ? 1 : 0.4), q * 0.10, 0);
+      });
+      torso(rig, 0.02 + 0.02 * s, 0.04 * s, 0.03 * s);
+      breathe(rig, s, 1.4);
+      look(rig, 0.05 + 0.02 * l, 0.14 * sin(w * t - 0.4), 0.05 * l);
+      both((S, q) => {
+        reach(rig, S, [q * 0.60, -0.50, -0.02], { pole: [q * 0.7, 0.2, -1], hand: { fingers: [q * 0.35, -0.45, 0.85], back: [q * 0.25, 1, 0.35] } });
+        hand(rig, S, { ...HANDS.flat, spread: 0.16 });
+      });
+      ears(rig, { L: [0.06 + 0.05 * l + 0.2 * bump(sin(w * t + 2)), 0.02], R: [0.06 - 0.05 * l, 0.02], tip: 1 });
+      add(rig.hair, 0, 0, 0.05 * l);
+      // the tail lies on the floor and curls round to the side, only its tip beats
+      rig.tail.forEach((g, i) => { g.rotation.set([0.62, -0.18, -0.22, -0.26, -0.20, -0.06][i], [0.22, 0.14, 0.10, 0.10, 0.12, 0.16][i] + 0.035 * i * sin(w * t - 0.5 * i), 0); });
+      st.face = { smile: 0.35 + 0.15 * s, browUp: 0.10 };
+      st.eyeOpen = 0.86;
+      st.look = [0.06 * sin(w * t), 0];
     },
   },
 
@@ -528,337 +377,271 @@ export const ACTIONS = [
   {
     id: 'laugh', title: 'LOL · Laugh', icon: '😂', group: 'Mood', dur: 1.2, loop: true, refs: [96, 157],
     update(t, rig, st) {
-      const w = TAU / 0.3; // 4 belly bounces per loop
-      const p = w * t;
-      const bounce = 0.5 - 0.5 * cos(p);
-      restArms(rig, 0.18);
-      // hands on belly, doubled over laughing
-      const BL = [[-0.585, 0.023, 0.531], [-1.377 - 0.10 * bounce, 0.123, -1.637], [-0.439, 0.402, 0.6]];
-      poseArm(rig, 'L', BL[0], BL[1], BL[2]);
-      poseArm(rig, 'R', [BL[0][0], -BL[0][1], -BL[0][2]], [BL[1][0], -BL[1][1], -BL[1][2]], [BL[2][0], -BL[2][1], -BL[2][2]]);
-      add(rig.spine, -0.20 - 0.07 * bounce, 0, 0.04 * sin(p * 0.5));
-      move(rig.hips, 0, 0.035 * bounce - 0.02, 0);
-      add(rig.hips, 0, 0, 0.02 * sin(p * 0.5));
-      add(rig.head, -0.27 - 0.10 * bounce, 0, 0.05 * sin(p * 0.5));
-      move(rig.shoulderL, 0, 0.022 + 0.02 * bounce, 0);
-      move(rig.shoulderR, 0, 0.022 + 0.02 * bounce, 0);
-      bendLeg(rig, 'L', 0.10 + 0.10 * bounce);
-      bendLeg(rig, 'R', 0.10 + 0.10 * bounce);
-      st.eyeOpen = 0.16;
-      move(rig.browL, 0, 0.03, 0); move(rig.browR, 0, 0.03, 0);
-      add(rig.earL, 0, 0, 0.10 * sin(p + 0.5)); add(rig.earR, 0, 0, -0.10 * sin(p + 0.5));
-      tailWave(rig, t, 0.26, 2 * w, 0.3);
+      const w = TAU / 0.3, a = w * t, b = 0.5 - 0.5 * cos(a), l = 0.5 - 0.5 * cos(a - 0.9), sw = sin(TAU * t / this.dur), roll = 0.5 + 0.5 * sin(TAU * t / this.dur - 0.6);
+      stand(rig, { x: 0.02 * sw, dip: 0.085 + 0.035 * b, z: -0.04, rot: [0.08 + 0.10 * roll, 0, -0.02 * sw] });
+      torso(rig, 0.10 + 0.22 * roll + 0.05 * b, 0.03 * sw, 0.05 * sw);
+      look(rig, 0.02 - 0.26 * (1 - roll) - 0.06 * b, 0, 0.10 * sw);
+      both((S, q) => {
+        add(rig['clav' + S], 0, q * -0.12, q * (0.05 + 0.05 * b));
+        reach(rig, S, [q * 0.32, -0.34 + 0.02 * b, 0.46], { pole: [q, -0.35, 0.05], hand: { fingers: [q * -1, -0.22, 0.10], back: [q * 0.15, 0.08, 1] } });
+        hand(rig, S, { ...HANDS.soft, spread: 0.14 });
+      });
+      ears(rig, { L: [0.14 + 0.10 * l, 0.12], R: [0.14 + 0.10 * l, 0.12], tip: 1 });
+      add(rig.hair, 0.14 * l, 0, 0.05 * sw);
+      wag(rig, TAU * t / 0.6, 0.24, { lift: 0.06 * b });
+      st.face = { smile: 1, eyeHappy: 1, browUp: 0.75, jaw: 0.80 + 0.25 * b };
     },
   },
   {
     id: 'cool', title: 'Cool Shades', icon: '😎', group: 'Mood', dur: 2.8, loop: true, refs: [114],
     update(t, rig, st) {
-      const w = TAU / this.dur;
-      const s = sin(w * t);
-      const groove = Math.abs(sin(TAU * t / 0.7));
-      restArms(rig, 0.18);
+      const D = this.dur, w = TAU / D, s = sin(w * t), g = 0.5 - 0.5 * cos(TAU * t / 0.7), hold = kf(t, D, [[0, 1], [1.0, 1], [1.45, 0], [2.3, 0], [D, 1]], ease.sine), l = sin(w * t - 0.7);
       rig.extras.shades.visible = true;
-      // right hand adjusts the shades, left hand on hip
-      const SH = [-2.0, -0.485, -0.007];
-      const EL = [-0.821 - 0.07 * groove, 0.34, 0.601];
-      const WR = [0.279, 0.438, 0.278];
-      poseArm(rig, 'R', SH, EL, WR);
-      handOnHip(rig, 'L');
-      move(rig.hips, 0.04 * s, -0.02 + 0.022 * groove, 0);
-      add(rig.hips, 0, 0.06 * s, 0.07 * s);
-      add(rig.spine, -0.06 + 0.03 * groove, -0.10 * s, -0.08 * s);
-      add(rig.head, -0.10 + 0.07 * groove, 0.10 * s, -0.07 - 0.05 * s);
-      bendLeg(rig, 'L', 0.06 + 0.08 * (1 - groove));
-      bendLeg(rig, 'R', 0.06 + 0.08 * (1 - groove));
-      st.eyeOpen = 0.001; // hidden behind the shades
-      tailWave(rig, t, 0.18, w, 0.2);
-      add(rig.tail[0], 0.10, 0.1 * s, 0);
+      stand(rig, { x: 0.065 + 0.012 * s, dip: 0.040 + 0.025 * g, rot: [0, -0.10, -0.055], R: { at: [-0.05, 0, 0.06], foot: [0, -0.15, 0] } });
+      torso(rig, -0.05 + 0.02 * g, -0.10 + 0.05 * s, 0.10);
+      look(rig, -0.04 + 0.06 * g, 0.12 + 0.10 * s, 0.06 + 0.05 * l);
+      onHip(rig, 'L', 0.008 * g);
+      add(rig.clavR, 0, 0, -0.16 * hold);
+      // index finger and thumb nudge the frame, then the arm relaxes with a finger gun
+      const near = [-0.575, 0.185, 0.555];
+      reach(rig, 'R', near, { space: rig.head, pole: [-1, -1.1, 0], hand: { fingers: [0.40, 0.80, -0.36], back: [-0.80, 0.30, 0.52] } });
+      const A = ['shoulderR', 'twistR', 'elbowR', 'foreR', 'wristR'].map((n) => rig[n].quaternion.clone());
+      reach(rig, 'R', [-0.52, 0.08 + 0.02 * g, 0.55], { pole: [-0.8, -1, -0.2], hand: { fingers: [-0.10, 0.62, 0.85], back: [-0.95, 0.20, -0.10] } });
+      const k = ease.sine(hold);
+      ['shoulderR', 'twistR', 'elbowR', 'foreR', 'wristR'].forEach((n, i) => rig[n].quaternion.slerp(A[i], k));
+      hand(rig, 'R', blendHand({ curl: [0.05, 0.95, 1], spread: 0, thumb: [-0.75, 0.05, -0.1] }, { curl: [0.22, 0.75, 0.9], spread: 0.03, thumb: [0.10, 0.12, 0.30] }, k));
+      ears(rig, { L: [0.06 + 0.05 * g, 0.04], R: [0.02 + 0.05 * g, 0.04], tip: 1 });
+      add(rig.hair, 0.05 * g, 0, 0.06 * l);
+      wag(rig, TAU * t / 1.4, 0.20, { lift: 0.06 });
+      st.face = { smile: 0.55 + 0.25 * s, browUp: 0.55, eyeSquint: 0.4 };
     },
   },
   {
     id: 'dizzy', title: 'Dizzy', icon: '😵‍💫', group: 'Mood', dur: 2.0, loop: true, refs: [115],
     update(t, rig, st) {
-      const w = TAU / this.dur;
-      const a = w * t;
-      restArms(rig, 0.18);
-      // head & torso roll in circles
-      add(rig.head, 0.20 * cos(a), 0.16 * sin(a + 0.5), 0.32 * sin(a));
-      add(rig.neck, 0.08 * cos(a), 0, 0.10 * sin(a));
-      add(rig.spine, 0.10 * cos(a - 0.4), 0, 0.15 * sin(a - 0.4));
-      add(rig.hips, 0, 0.06 * sin(a - 0.2), 0.07 * sin(a - 0.4));
-      move(rig.hips, 0.07 * sin(a - 0.4), -0.03 + 0.02 * cos(2 * a), 0);
-      // loose flailing arms
-      rig.shoulderL.rotation.set(-0.15 + 0.25 * sin(2 * a), 0, 0.85 + 0.38 * sin(2 * a + 0.4));
-      rig.elbowL.rotation.set(-0.55 + 0.35 * sin(2 * a + 1.0), 0, 0.25 + 0.25 * sin(2 * a));
-      rig.shoulderR.rotation.set(-0.15 - 0.25 * sin(2 * a), 0, -0.85 + 0.38 * sin(2 * a + 0.4));
-      rig.elbowR.rotation.set(-0.55 - 0.35 * sin(2 * a + 1.0), 0, -0.25 - 0.25 * sin(2 * a));
-      // wobbly knees
-      bendLeg(rig, 'L', 0.16 + 0.12 * Math.max(0, sin(a)));
-      bendLeg(rig, 'R', 0.16 + 0.12 * Math.max(0, -sin(a)));
-      add(rig.hipL, 0, 0, 0.06); add(rig.hipR, 0, 0, -0.06);
-      // spinning eyes + confused brows
-      add(rig.eyeL, 0, 0, 0.30 * sin(2 * a));
-      add(rig.eyeR, 0, 0, 0.30 * sin(2 * a + 1.2));
-      add(rig.browL, 0, 0, 0.22 * cos(a));
-      add(rig.browR, 0, 0, 0.22 * cos(a));
-      add(rig.earL, 0, 0, 0.12 * sin(2 * a + 0.8)); add(rig.earR, 0, 0, -0.12 * sin(2 * a + 0.2));
-      // tail spirals
-      rig.tail.forEach((seg, i) => add(seg, 0.12 * sin(a - i * 0.7), 0.24 * cos(a - i * 0.7), 0));
+      const w = TAU / this.dur, a = w * t, c = cos(a), s = sin(a), l = sin(a - 0.7), lc = cos(a - 0.7);
+      stand(rig, { x: 0.085 * s, dip: 0.080 + 0.03 * c, z: 0.05 * c, rot: [0.05 * c, 0.05 * s, -0.06 * s], L: { out: 0.05 }, R: { out: 0.05 } });
+      torso(rig, 0.14 * lc, 0.08 * l, 0.16 * l);
+      look(rig, 0.05 + 0.24 * cos(a - 1.2), 0.14 * sin(a - 1.2), -0.34 * sin(a - 1.2));
+      both((S, q) => {
+        const m = sin(a - 1.5 + (q > 0 ? 0 : 1.1));
+        reach(rig, S, [q * (0.72 + 0.05 * m), -0.10 + 0.10 * m, 0.34 + 0.08 * cos(a - 1.5)], { pole: [q * 0.6, -1, -0.4], hand: { fingers: [q * 0.75, 0.18 + 0.35 * sin(a - 2.2), 0.6], back: [q * 0.1, 1, -0.2] } });
+        hand(rig, S, { ...HANDS.soft, spread: 0.18 });
+      });
+      ears(rig, { L: [0.24 + 0.16 * sin(a - 1.8), 0.10], R: [0.24 - 0.16 * sin(a - 1.8), 0.10], tip: 1 });
+      add(rig.hair, 0.12 * cos(a - 1.9), 0, 0.20 * sin(a - 1.9));
+      wag(rig, a - 0.8, 0.30, { lift: -0.06 });
+      rig.extras.stars((2 * t) / this.dur);
+      const e = 2 * a;
+      st.face = { mouthSad: 0.35, browSad: 0.75, eyeSquint: 0.35 + 0.15 * s, jaw: 0.16 + 0.08 * lc };
+      st.gaze = { L: [0.16 * cos(e), 0.13 * sin(e)], R: [0.16 * cos(-e + 1), 0.13 * sin(-e + 1)] };
     },
   },
   {
     id: 'sad', title: 'Sad · Rain', icon: '🌧️', group: 'Mood', dur: 2.8, loop: true, refs: [118],
     update(t, rig, st) {
-      const w = TAU / this.dur;
-      const s = sin(w * t);
-      restArms(rig, 0.18);
-      // drooping posture
-      poseArm(rig, 'L', [0.04, 0.10, 0.09], [-0.10, 0, 0.02], [0.1, 0, 0]);
-      poseArm(rig, 'R', [0.04, -0.10, -0.09], [-0.10, 0, -0.02], [0.1, 0, 0]);
-      move(rig.shoulderL, 0, -0.022 + 0.006 * sin(2 * w * t), 0);
-      move(rig.shoulderR, 0, -0.022 + 0.006 * sin(2 * w * t), 0);
-      add(rig.spine, 0.16 + 0.03 * sin(2 * w * t), 0, 0.035 * s);
-      add(rig.head, 0.30 + 0.04 * sin(2 * w * t), 0, -0.06 * s);
-      add(rig.neck, 0.10, 0, 0);
-      move(rig.hips, 0.012 * s, -0.035, 0);
-      add(rig.hips, 0, 0, 0.03 * s);
-      bendLeg(rig, 'L', 0.12); bendLeg(rig, 'R', 0.12);
-      // sad face
-      add(rig.browL, 0, 0, -0.34); add(rig.browR, 0, 0, 0.34);
-      move(rig.browL, 0, 0.012, 0); move(rig.browR, 0, 0.012, 0);
-      add(rig.eyeL, 0.22, 0, 0); add(rig.eyeR, 0.22, 0, 0);
-      st.eyeOpen = 0.78;
-      // drooping ears & tail
-      add(rig.earL, 0.05, 0, -0.42); add(rig.earR, 0.05, 0, 0.42);
-      rig.tail[0].rotation.set(0.22 - 0.32, -0.52, 0);
-      rig.tail[1].rotation.set(-0.42 - 0.12, -0.46, 0);
-      rig.tail[2].rotation.set(-0.72 - 0.10, -0.10, 0);
-      rig.tail[3].rotation.set(0.78 - 0.15, 0.12, 0);
-      rig.tail[4].rotation.set(0.78 - 0.20, 0.08, 0);
-      tailWave(rig, t, 0.05, w, 0.4);
+      const w = TAU / this.dur, s = sin(w * t), sigh = 0.5 - 0.5 * cos(w * t), l = sin(w * t - 0.8);
+      stand(rig, { x: 0.018 * s, dip: 0.055 + 0.015 * (1 - sigh), rot: [0.05, 0, -0.012 * s], L: { foot: [0, -0.18, 0], out: 0.05 }, R: { foot: [0, 0.18, 0], out: 0.05 } });
+      torso(rig, 0.24 - 0.07 * sigh, 0.03 * s, 0.025 * s);
+      breathe(rig, sigh * 2 - 1, 1.5);
+      look(rig, 0.34 - 0.05 * sigh, 0.10 * l, 0.05 * l);
+      both((S, q) => {
+        add(rig['clav' + S], 0, q * -0.10, q * (-0.12 + 0.07 * sigh));
+        hang(rig, S, { out: 0.27, fwd: -0.33 + 0.05 * sigh, bend: 0.14, turn: 0.10, pose: HANDS.relaxed });
+      });
+      ears(rig, { L: [0.62 + 0.05 * l, 0.30], R: [0.62 - 0.05 * l, 0.30], tip: 0.55 });
+      add(rig.hair, 0.12, 0, 0.03 * l);
+      rig.tail.forEach((g, i) => { g.rotation.set([0.62, 0.06, -0.34, -0.42, -0.30, -0.10][i], [0.05, -0.05, -0.08, -0.06, 0, 0][i] + 0.03 * sin(w * t - 0.5 * i), 0); });
+      rig.extras.rain((t / this.dur) % 1);
+      st.face = { mouthSad: 1, browSad: 1, eyeSad: 0.85 };
+      st.eyeOpen = 0.90;
+      st.look = [0.04 * l, -0.12];
     },
   },
   {
     id: 'cry', title: 'Cry', icon: '😭', group: 'Mood', dur: 1.5, loop: true, refs: [132, 136],
     update(t, rig, st) {
-      const w = TAU / this.dur;
-      const sob = 0.5 - 0.5 * cos(2 * w * t); // 2 sobs per loop
-      const rub = sin(2 * w * t);
-      restArms(rig, 0.18);
-      // both fists up at the eyes, rubbing
-      const CL = [[-2.0, -0.079, 0.0], [-0.371 - 0.07 * rub, 0.552, -0.514], [0.22, 0.599, -0.321]];
-      poseArm(rig, 'L', CL[0], CL[1], CL[2]);
-      poseArm(rig, 'R', [CL[0][0], -CL[0][1], -CL[0][2]], [CL[1][0], -CL[1][1], -CL[1][2]], [CL[2][0], -CL[2][1], -CL[2][2]]);
-      add(rig.spine, 0.14 + 0.05 * sob, 0.10 * sin(w * t), 0);
-      add(rig.head, 0.12 + 0.07 * sob, 0.20 * sin(w * t), 0.05 * sin(2 * w * t));
-      move(rig.hips, 0, -0.02 - 0.03 * sob, 0);
-      bendLeg(rig, 'L', 0.10 + 0.06 * sob); bendLeg(rig, 'R', 0.10 + 0.06 * sob);
-      move(rig.shoulderL, 0, 0.015 * sob, 0); move(rig.shoulderR, 0, 0.015 * sob, 0);
-      st.eyeOpen = 0.06;
-      add(rig.browL, 0, 0, -0.34 + 0.05 * sob); add(rig.browR, 0, 0, 0.34 - 0.05 * sob);
-      move(rig.browL, 0, 0.02, 0); move(rig.browR, 0, 0.02, 0);
-      add(rig.earL, 0, 0, -0.32); add(rig.earR, 0, 0, 0.32);
-      rig.tail[0].rotation.set(0.0, -0.52, 0);
-      tailWave(rig, t, 0.07, 2 * w, 0.2);
+      const w = TAU / this.dur, a = 2 * w * t, sob = pow(0.5 - 0.5 * cos(a), 1.4), rub = sin(2 * a), s = sin(w * t);
+      stand(rig, { x: 0.015 * s, dip: 0.070 + 0.04 * sob, rot: [0.05, 0, 0], L: { foot: [0, -0.15, 0], out: 0.02 }, R: { foot: [0, 0.15, 0], out: 0.02 } });
+      torso(rig, 0.20 + 0.07 * sob, 0.05 * s, 0.03 * s);
+      look(rig, 0.16 + 0.08 * sob, 0.14 * s, 0.05 * s);
+      both((S, q) => {
+        add(rig['clav' + S], 0, q * -0.10, q * (0.20 + 0.07 * sob));
+        reach(rig, S, [q * (0.335 + 0.016 * q * rub), 0.215 + 0.018 * rub, 0.640], { space: rig.head, pole: [q, -1.2, 0], hand: { fingers: [q * -0.62, 0.62, -0.42], back: [q * 0.42, 0.40, 0.82] } });
+        hand(rig, S, HANDS.fist);
+      });
+      ears(rig, { L: [0.58 + 0.08 * sob, 0.25], R: [0.58 + 0.08 * sob, 0.25], tip: 0.7 });
+      add(rig.hair, 0.12 * sob, 0, 0);
+      wag(rig, w * t, 0.10, { lift: 0.34, curl: -0.05 });
+      st.eyeOpen = 0;
+      st.face = { mouthSad: 1, browSad: 1, jaw: 0.42 + 0.35 * sob };
+      rig.extras.tears(t / this.dur);
     },
   },
   {
     id: 'panic', title: 'Shock · Panic', icon: '😱', group: 'Mood', dur: 1.2, loop: true, refs: [136, 103],
     update(t, rig, st) {
-      const w = TAU / this.dur;
-      const tremble = sin(8 * w * t);
-      const hop = Math.abs(sin(2 * w * t));
-      restArms(rig, 0.18);
-      // arms thrown up, fingers splayed, trembling
-      rig.shoulderL.rotation.set(-0.25, 0.15, 2.55 + 0.12 * tremble);
-      rig.elbowL.rotation.set(-0.25, 0, 0.35 + 0.10 * tremble);
-      rig.wristL.rotation.set(0, 0, 0.25 * sin(4 * w * t));
-      rig.shoulderR.rotation.set(-0.25, -0.15, -2.55 + 0.12 * tremble);
-      rig.elbowR.rotation.set(-0.25, 0, -0.35 + 0.10 * tremble);
-      rig.wristR.rotation.set(0, 0, -0.25 * sin(4 * w * t));
-      move(rig.root, 0.012 * tremble, 0.055 * hop, 0);
-      squat(rig, 0.26 + 0.12 * (1 - hop));
-      add(rig.spine, -0.14, 0, 0.03 * tremble);
-      // head shakes & quivers
-      add(rig.head, -0.10 + 0.05 * tremble, 0.20 * sin(3 * w * t), 0.05 * tremble);
-      // wide eyes, high brows
-      st.eyeOpen = 1.18;
-      move(rig.browL, 0, 0.055, 0); move(rig.browR, 0, 0.055, 0);
-      add(rig.browL, 0, 0, 0.26 - 0.06 * tremble); add(rig.browR, 0, 0, -0.26 + 0.06 * tremble);
-      // ears bolt upright, tail bristles
-      add(rig.earL, 0.12, 0, 0.20 + 0.04 * tremble); add(rig.earR, 0.12, 0, -0.20 - 0.04 * tremble);
-      rig.tail[0].rotation.set(0.22 + 0.48, -0.52 + 0.03 * tremble, 0);
-      rig.tail[1].rotation.set(-0.42 + 0.30, -0.46, 0.04 * tremble);
-      rig.tail[2].rotation.set(-0.72 + 0.40, -0.10, 0);
-      rig.tail[3].rotation.set(0.78 - 0.30, 0.12, 0);
-      rig.tail[4].rotation.set(0.78 - 0.15, 0.08, 0);
-      add(rig.hipL, 0, 0, 0.08); add(rig.hipR, 0, 0, -0.08);
+      const w = TAU / this.dur, a = 2 * w * t, tr = sin(10 * w * t), hop = max(0, sin(a)), land = max(0, -sin(a)), s = sin(w * t);
+      move(rig.root, 0.006 * tr, 0.11 * hop, 0);
+      const f = (q) => ({ at: [q * 0.05, 0, 0], foot: [0.45 * hop, 0, 0], air: smooth(0.05, 0.6, hop), out: 0.1 });
+      stand(rig, { x: 0.02 * s, dip: 0.085 + 0.09 * land, rot: [-0.03, 0.05 * s, 0.01 * tr], L: f(1), R: f(-1) });
+      torso(rig, -0.10 + 0.05 * land, 0.10 * s, 0.012 * tr);
+      look(rig, -0.04, 0.26 * sin(w * t - 0.5), 0.02 * tr);
+      both((S, q) => {
+        const k = sin(a - 0.6);
+        add(rig['clav' + S], 0, 0, q * (0.30 + 0.04 * k));
+        reach(rig, S, [q * (0.70 + 0.03 * tr), 0.10 + 0.05 * k, 0.40], { space: rig.head, pole: [q, -0.9, -0.2], hand: { fingers: [q * (0.18 + 0.12 * k), 1, 0.12], back: [q * 0.30, 0, -1] } });
+        hand(rig, S, { curl: [0.12, 0.10, 0.14], spread: 0.34, thumb: [-0.30, -0.30, 0] }, [0.05 * tr, -0.05 * tr, 0.05 * tr]);
+      });
+      ears(rig, { L: [-0.10 + 0.03 * tr, -0.05], R: [-0.10 - 0.03 * tr, -0.05], tip: 1 });
+      add(rig.hair, -0.25 * hop - 0.08, 0, 0.03 * tr);
+      wag(rig, 5 * w * t, 0.035, { lift: -0.42, curl: 0.05 });
+      rig.tail.forEach((g, i) => g.scale.setScalar(i === 1 ? 1.10 : 1));
+      st.eyeOpen = 1.2;
+      st.face = { eyeWide: 1, browUp: 1, browSad: 0.45, mouthSad: 0.40, jaw: 0.95 + 0.10 * tr };
+      st.look = [0.10 * sin(w * t - 0.2), 0];
     },
   },
   {
     id: 'sleep', title: 'Sleep', icon: '😴', group: 'Mood', dur: 3.2, loop: true, refs: [171, 177],
     update(t, rig, st) {
-      const w = TAU / this.dur;
-      const s = sin(w * t);
-      restArms(rig, 0.18);
-      // dozing on the spot — head heavy, slow deep breaths
-      poseArm(rig, 'L', [0.10, 0.05, 0.11], [-0.06, 0, 0.02], [0.08, 0, 0]);
-      poseArm(rig, 'R', [0.10, -0.05, -0.11], [-0.06, 0, -0.02], [0.08, 0, 0]);
-      move(rig.spine, 0, 0.008 * s, 0);
-      rig.torso.scale.set(1 + 0.020 * s, 1 + 0.010 * s, 1 + 0.026 * s);
-      add(rig.spine, 0.10 + 0.035 * s, 0, 0.05 * sin(w * t + 0.6));
-      add(rig.head, 0.36 + 0.06 * s, -0.10, 0.20 + 0.05 * sin(w * t + 0.6));
-      add(rig.neck, 0.10, 0, 0.05);
-      move(rig.hips, 0.015 * sin(w * t + 0.6), -0.028 + 0.008 * s, 0);
-      add(rig.hips, 0, 0, 0.035 * sin(w * t + 0.6));
-      bendLeg(rig, 'L', 0.10 + 0.05 * s); bendLeg(rig, 'R', 0.10 + 0.05 * s);
-      st.eyeOpen = 0.04;
-      add(rig.browL, 0, 0, -0.08); add(rig.browR, 0, 0, 0.08);
-      move(rig.browL, 0, -0.015, 0); move(rig.browR, 0, -0.015, 0);
-      add(rig.earL, 0.06, 0, -0.34); add(rig.earR, 0.06, 0, 0.34);
-      tailWave(rig, t, 0.10, w, 0.2);
-      add(rig.tail[0], 0.05 * s, 0, 0);
-      // floating Zzz
-      const zzz = rig.extras.zzz;
-      if (zzz) {
-        rig.extras.zzzGroup.visible = true;
-        zzz.forEach((z, i) => {
-          const ph = ((t / this.dur) + i / zzz.length) % 1;
-          z.visible = true;
-          z.position.set(0.48 + ph * 0.55 + 0.08 * sin(TAU * ph + i), 2.72 + ph * 0.75, 0.25);
-          z.material.opacity = Math.sin(PI * Math.min(1, ph * 1.08)) * 0.95;
-          z.scale.setScalar(0.55 + ph * 0.75);
-        });
-      }
+      const w = TAU / this.dur, s = sin(w * t), l = sin(w * t - 0.9), b = 0.5 - 0.5 * cos(w * t);
+      stand(rig, { x: 0.028 * sin(w * t + 0.5), dip: 0.065 - 0.012 * b, rot: [0.03, 0, -0.022 * sin(w * t + 0.5)], L: { out: 0.05 }, R: { out: 0.05 } });
+      torso(rig, 0.22 - 0.08 * b, 0, 0.055 * l + 0.03);
+      breathe(rig, 2 * b - 1, 2.2);
+      look(rig, 0.38 - 0.10 * b, -0.08, 0.22 + 0.05 * l);
+      both((S, q) => {
+        add(rig['clav' + S], 0, q * -0.06, q * (-0.08 + 0.05 * b));
+        hang(rig, S, { out: 0.27, fwd: -0.30 + 0.03 * l, bend: 0.14, turn: 0.15 });
+      });
+      ears(rig, { L: [0.46 + 0.04 * l, 0.16], R: [0.40 + 0.04 * l, 0.16], tip: 0.8 });
+      add(rig.hair, 0.10, 0, -0.05 * l);
+      wag(rig, w * t, 0.10, { lift: 0.30, curl: -0.05 });
+      st.eyeOpen = 0;
+      st.face = { smile: 0.25, jaw: 0.10 + 0.16 * b, browUp: 0.15 * b };
+      rig.extras.zzzGroup.visible = true;
+      rig.extras.zzz.forEach((z, i) => {
+        const p = (t / this.dur + i / 3) % 1;
+        z.visible = true;
+        z.position.set(0.62 + p * 0.52 + 0.07 * sin(TAU * p + i), 2.62 + p * 0.72, 0.35);
+        z.material.opacity = sin(PI * min(1, p * 1.02)) * 0.95;
+        z.scale.setScalar(0.22 + p * 0.34);
+      });
     },
   },
   {
     id: 'shy', title: 'Shy', icon: '😳', group: 'Mood', dur: 2.4, loop: true, refs: [153, 134],
     update(t, rig, st) {
-      const w = TAU / this.dur;
-      const s = sin(w * t);
-      const tw = sin(2 * w * t);
-      restArms(rig, 0.18);
+      const w = TAU / this.dur, s = sin(w * t), l = sin(w * t - 0.7), q2 = sin(2 * w * t);
       rig.extras.blush.visible = true;
-      // hands clasped together in front, shy toe-tapping
-      const SL = [[-0.375, -0.053, 0.02], [-1.137 + 0.05 * tw, -0.21, -0.847], [-0.379, 0.188, -0.469]];
-      poseArm(rig, 'L', SL[0], SL[1], SL[2]);
-      poseArm(rig, 'R', [SL[0][0], -SL[0][1], -SL[0][2]], [SL[1][0], -SL[1][1], -SL[1][2]], [SL[2][0], -SL[2][1], -SL[2][2]]);
-      add(rig.spine, 0.10 + 0.02 * tw, 0.08 * s, 0.05 * s);
-      add(rig.head, 0.24, 0.10 + 0.06 * s, 0.14 - 0.05 * s);
-      move(rig.hips, 0.022 * s, -0.025, 0);
-      add(rig.hips, 0, 0, 0.06 * s);
-      bendLeg(rig, 'L', 0.08 + 0.06 * Math.max(0, s));
-      bendLeg(rig, 'R', 0.08 + 0.06 * Math.max(0, -s));
-      add(rig.ankleL, 0, 0.25, 0); add(rig.ankleR, 0, -0.25, 0);
-      add(rig.eyeL, 0.18, 0, 0); add(rig.eyeR, 0.18, 0, 0);
-      st.eyeOpen = 0.72;
-      add(rig.browL, 0, 0, -0.18); add(rig.browR, 0, 0, 0.18);
-      move(rig.browL, 0, 0.015, 0); move(rig.browR, 0, 0.015, 0);
-      add(rig.earL, 0.05, 0, -0.26 - 0.04 * s); add(rig.earR, 0.05, 0, 0.26 - 0.04 * s);
-      rig.tail[0].rotation.set(0.22 - 0.10, -0.52 + 0.30, 0);
-      tailWave(rig, t, 0.10, w, 0.4);
+      stand(rig, { x: 0.035 * s, dip: 0.060 + 0.008 * q2, rot: [0.03, 0.12 * s, -0.03 * s], L: { foot: [0, -0.42, 0], out: -0.15 }, R: { foot: [0, 0.42, 0], out: -0.15 } });
+      torso(rig, 0.12, 0.16 * s, 0.05 * l);
+      look(rig, 0.24 + 0.03 * q2, 0.20 + 0.08 * l, 0.14 - 0.05 * s);
+      both((S, q) => {
+        add(rig['clav' + S], 0, q * -0.10, q * 0.10);
+        reach(rig, S, [q * 0.205 + 0.01 * q2, -0.25 + 0.012 * q * q2, 0.50], { pole: [q, -0.6, -0.1], hand: { fingers: [q * -0.80, 0.16, 0.58], back: [q * 0.40, 0.66, 0.62] } });
+        hand(rig, S, { curl: [0.10 + 0.08 * q2 * q, 0.75, 0.85], spread: 0, thumb: [0.34, 0.42, 0.45] });
+      });
+      ears(rig, { L: [0.42 + 0.05 * l, 0.22], R: [0.42 - 0.05 * l, 0.22], tip: 0.7 });
+      add(rig.hair, 0.08, 0, 0.05 * l);
+      wag(rig, 2 * w * t, 0.10, { lift: 0.22, side: 0.5 });
+      st.face = { smile: 0.55, browSad: 0.85, browUp: 0.2, eyeSad: 0.25 };
+      st.eyeOpen = 0.86;
+      st.look = [-0.20 - 0.05 * s, -0.10 + 0.10 * smooth(0.2, 0.9, q2)];
     },
   },
   {
     id: 'think', title: 'Hmm… Think', icon: '🤔', group: 'Mood', dur: 2.6, loop: true, refs: [114],
     update(t, rig, st) {
-      const w = TAU / this.dur;
-      const s = sin(w * t);
-      const tap2 = 0.5 - 0.5 * cos(2 * w * t);
-      restArms(rig, 0.18);
-      // right hand taps the chin, left arm folded across supporting the elbow
-      poseArm(rig, 'R', [-1.996, -0.285, -0.146], [-1.859 + 0.07 * tap2, 0.282, 1.565], [0.491, -0.541, 0.385]);
-      poseArm(rig, 'L', [-0.55, 0.35, 0.20], [-1.75, -0.15, 1.0], [0.15, 0.25, 0.2]);
-      add(rig.spine, 0.04 + 0.02 * s, -0.06, 0.05);
-      add(rig.hips, 0, 0, 0.04 + 0.03 * s);
-      move(rig.hips, 0.02 * s, -0.015, 0);
-      add(rig.head, -0.10 + 0.05 * sin(2 * w * t), 0.16 + 0.10 * s, 0.14);
-      // eyes glance up & to the side
-      add(rig.eyeL, -0.14, 0.10 * s, 0);
-      add(rig.eyeR, -0.14, 0.10 * s, 0);
-      add(rig.browL, 0, 0, 0.06);
-      add(rig.browR, 0, 0, -0.22 - 0.08 * s);
-      move(rig.browR, 0, 0.03 + 0.015 * s, 0);
-      // toe tap
-      const tap = 0.5 + 0.5 * sin(3 * w * t);
-      add(rig.hipR, 0, 0, -0.02);
-      add(rig.kneeR, 0.10 + 0.14 * tap, 0, 0);
-      add(rig.ankleR, -0.22 * tap, 0, 0);
-      bendLeg(rig, 'L', 0.08);
-      add(rig.earL, 0, 0, 0.04 * sin(2 * w * t)); add(rig.earR, 0, 0, -0.06);
-      tailWave(rig, t, 0.10, w, 0.6, 'x');
+      const w = TAU / this.dur, s = sin(w * t), tap = 0.5 - 0.5 * cos(3 * w * t), l = sin(w * t - 0.8);
+      stand(rig, { x: 0.055 + 0.010 * s, dip: 0.040, rot: [0, -0.05, -0.045], R: { at: [-0.04, 0, 0.07], foot: [-0.20 * smooth(0.2, 0.9, 0.5 + 0.5 * sin(3 * w * t)), -0.12, 0] } });
+      torso(rig, 0.03 + 0.012 * s, -0.10, 0.08);
+      look(rig, -0.06 + 0.02 * s, 0.16 + 0.07 * l, 0.15);
+      // left arm lies across the body and carries the right elbow, index finger taps the chin
+      add(rig.clavL, 0, -0.10, 0.02);
+      reach(rig, 'L', [-0.16, -0.17, 0.50], { pole: [1, -0.50, 0.25], hand: { fingers: [-1, 0.12, 0.10], back: [0.12, 0.35, 1] } });
+      hand(rig, 'L', HANDS.hold);
+      add(rig.clavR, 0, 0.06, -0.06);
+      reach(rig, 'R', [-0.225, -0.300 + 0.02 * tap, 0.700], { space: rig.head, pole: [-0.85, -1, 0.35], hand: { fingers: [0.34, 0.92, -0.05], back: [-0.72, 0.20, 0.66] } });
+      hand(rig, 'R', { curl: [0.16 - 0.10 * tap, 0.85, 0.95], spread: 0, thumb: [0.20, 0.22, 0.10] });
+      ears(rig, { L: [0.02 + 0.10 * bump(sin(w * t + 1)), 0], R: [0.20 + 0.05 * l, 0.06], tip: 1 });
+      add(rig.hair, 0, 0, 0.05 * l);
+      wag(rig, w * t, 0.20, { lift: 0.05 });
+      st.face = { browStern: 0.35, browUp: 0.35, eyeSquint: 0.25, mouthSad: 0.22 };
+      st.look = [0.15 + 0.05 * l, 0.13];
     },
   },
   {
     id: 'eat', title: 'Eat Noodles', icon: '🍜', group: 'Mood', dur: 1.6, loop: true, refs: [90, 104, 135],
     update(t, rig, st) {
-      const w = TAU / this.dur;
-      const lift = 0.5 - 0.5 * cos(2 * w * t); // two slurps per loop
-      const s = sin(w * t);
-      restArms(rig, 0.18);
-      // right hand travels between the bowl at the belly and the mouth
-      const lo = [[-1.062, 0.676, -0.57], [-2.168, 0.544, 0.93], [-0.002, -0.204, -0.521]];
-      const hi = [[-2.0, 0.648, -0.149], [-2.288, 0.6, 1.586], [0.492, -0.035, -0.409]];
-      lerpArm(rig, 'R', lo, hi, lift);
-      // left hand cradles the bowl at the belly
-      poseArm(rig, 'L', [-0.585, 0.023, 0.531], [-1.377, 0.123, -1.637], [-0.439, 0.402, 0.6]);
-      add(rig.spine, 0.07 + 0.04 * lift, 0, 0.045 * s);
-      add(rig.head, 0.10 + 0.13 * lift, 0.05 * s, 0.06 + 0.04 * s);
-      add(rig.neck, 0.04 + 0.05 * lift, 0, 0);
-      move(rig.hips, 0.02 * s, 0.012 * lift - 0.02, 0);
-      add(rig.hips, 0, 0, 0.045 * s);
-      bendLeg(rig, 'L', 0.08 + 0.04 * lift); bendLeg(rig, 'R', 0.08 + 0.04 * lift);
-      // chewing
-      st.eyeOpen = 0.86 - 0.10 * lift;
-      add(rig.browL, 0, 0, 0.06 * lift); add(rig.browR, 0, 0, -0.06 * lift);
-      move(rig.shoulderL, 0, 0.012 * lift, 0); move(rig.shoulderR, 0, 0.012 * lift, 0);
-      add(rig.earL, 0, 0, 0.05 * sin(2 * w * t + 0.6)); add(rig.earR, 0, 0, -0.05 * sin(2 * w * t + 0.6));
-      tailWave(rig, t, 0.16, w, 0.2);
-      add(rig.tail[0], 0.06 * lift, 0, 0);
+      const w = TAU / this.dur, a = 2 * w * t, up = kf(t, 0.8, [[0, 0], [0.24, 1], [0.44, 1], [0.70, 0], [0.8, 0]], ease.sine), s = sin(w * t), chew = sin(TAU * t / 0.2);
+      stand(rig, { x: 0.02 * s, dip: 0.050 + 0.015 * up, rot: [0.03, 0, -0.02 * s] });
+      torso(rig, 0.10 + 0.05 * up, 0, 0.03 * s);
+      look(rig, 0.20 - 0.04 * up, 0.03 * s, 0.04 * s);
+      add(rig.clavL, 0, -0.08, 0.06);
+      const bowl = [0.05, -0.02, 0.60];
+      reach(rig, 'L', [0.29, -0.13, 0.53], { pole: [1, -0.8, 0], hand: { fingers: [-0.80, 0.18, 0.55], back: [0.25, -0.95, 0.15] } });
+      hand(rig, 'L', { curl: [0.35, 0.38, 0.42], spread: 0.12, thumb: [-0.30, -0.25, 0.1] });
+      add(rig.clavR, 0, 0.08, -0.08 - 0.08 * up);
+      reach(rig, 'R', mix3([-0.50, 0.26, 0.60], [-0.60, 0.33, 0.66], up), { pole: [-1, -0.80, 0], hand: { fingers: [0.86, -0.34 + 0.30 * up, 0.36], back: [-0.30, 0.72, 0.62] } });
+      hand(rig, 'R', { curl: [0.45, 0.62, 0.75], spread: 0, thumb: [0.30, 0.34, 0.40] });
+      rig.extras.noodles(bowl, up, t);
+      ears(rig, { L: [0.06 + 0.05 * sin(a - 0.8), 0.04], R: [0.06 + 0.05 * sin(a - 0.8), 0.04], tip: 1 });
+      add(rig.hair, 0.06 * sin(a - 1), 0, 0);
+      wag(rig, a, 0.24, { lift: 0.08 });
+      const bite = smooth(0.75, 1, up);
+      st.face = { smile: 0.45, eyeHappy: smooth(0.5, 1, up) * 0.95, browUp: 0.35 * (1 - up), jaw: 0.55 * bite + 0.10 * (1 - bite) * max(0, chew) };
+      st.look = [0, -0.14 * (1 - up)];
     },
   },
   {
     id: 'point', title: 'Look · Point', icon: '👉', group: 'Mood', dur: 2.0, loop: true, refs: [85],
     update(t, rig, st) {
-      const w = TAU / this.dur;
-      const s = sin(w * t);
-      const jab = 0.5 - 0.5 * cos(2 * w * t);
-      restArms(rig, 0.18);
-      // right arm points straight out toward the viewer & jabs twice
-      poseArm(rig, 'R', [-1.28 - 0.10 * jab, 0.16, -0.52], [-0.16 - 0.10 * jab, 0.0, -0.12], [0.30, 0.18, 0.0]);
-      handOnHip(rig, 'L');
-      add(rig.hips, 0, 0.08 * s, 0.04 * s);
-      move(rig.hips, 0.035 * s, -0.02 + 0.012 * jab, 0);
-      add(rig.spine, 0.10 + 0.04 * jab, -0.16 + 0.05 * s, -0.05 * s);
-      add(rig.head, -0.08 - 0.04 * jab, -0.18 + 0.06 * s, 0.06 * s);
-      bendLeg(rig, 'L', 0.05); bendLeg(rig, 'R', 0.05 + 0.05 * jab);
-      move(rig.root, 0, 0, 0.03 * jab);
-      st.eyeOpen = 1.04;
-      move(rig.browL, 0, 0.025, 0); move(rig.browR, 0, 0.025, 0);
-      add(rig.earL, 0, 0, 0.06 * s); add(rig.earR, 0, 0, -0.06 * s);
-      add(rig.tail[0], 0.18, 0.10 * s, 0);
-      tailWave(rig, t, 0.20, w, 0.2);
+      const w = TAU / this.dur, a = 2 * w * t, jab = pow(0.5 - 0.5 * cos(a), 1.6), s = sin(w * t), l = sin(a - 0.8);
+      stand(rig, { x: 0.02, z: 0.03 + 0.03 * jab, dip: 0.060 + 0.02 * jab, rot: [0.02, 0.18, -0.02], R: { at: [-0.02, 0, 0.16], foot: [0, 0.05, 0] }, L: { at: [0.02, 0, -0.10], foot: [0, 0.15, 0] } });
+      torso(rig, 0.06 + 0.05 * jab, 0.20, 0.04 + 0.01 * s);
+      look(rig, -0.03 - 0.03 * jab, -0.34 + 0.05 * jab, 0.05 + 0.03 * l);
+      add(rig.clavR, 0, 0.08 + 0.06 * jab, -0.12);
+      reach(rig, 'R', [-0.80 - 0.10 * jab, 0.33 + 0.01 * l, 0.40 + 0.03 * jab], { pole: [-0.35, -1, -0.25], hand: { fingers: [-0.90, 0.16, 0.46], back: [0.10, 0.92, -0.30] } });
+      hand(rig, 'R', HANDS.point);
+      onHip(rig, 'L', 0.01 * s);
+      ears(rig, { L: [0.02 + 0.05 * l, -0.02], R: [0.02 + 0.05 * l, -0.02], tip: 1 });
+      add(rig.hair, 0.05 * l, 0, 0);
+      wag(rig, a - 0.4, 0.24, { lift: 0.10 });
+      st.face = { smile: 0.75, browUp: 0.55 + 0.35 * jab, eyeWide: 0.25, jaw: 0.35 * jab };
+      st.look = [-0.10, 0.02];
     },
   },
 ];
 
 export const ACTION_GROUPS = ['Friendly', 'Motion', 'Mood'];
 
-/** Reset the rig, run the clip at time t, return per-frame state (eyeOpen…). */
+/** Reset the rig, run the clip at time t, return the face state of this frame. */
 export function applyAction(action, t, rig, resetRig) {
   resetRig(rig);
-  const st = { eyeOpen: 1 };
+  const st = { eyeOpen: 1, face: {}, look: [0, 0], gaze: null };
   action.update(t, rig, st);
   return st;
 }
 
-/** Blink overlay: returns eye scale factor (0.05..1) for the given clip time. */
+/** Blink overlay: 1 = open, 0 = shut, about every three and a half seconds. */
 export function blinkFactor(time, seed = 0) {
-  const period = 3.3 + ((seed * 37) % 17) * 0.06;
-  const p = (time + seed * 1.37) % period;
-  const closedFor = 0.14;
-  if (p < period - closedFor) return 1;
-  const u = (p - (period - closedFor)) / closedFor; // 0..1
-  return 1 - Math.sin(PI * u) * 0.93;
+  const period = 3.3 + ((seed * 37) % 17) * 0.06, shut = 0.18, p = (time + seed * 1.37) % period;
+  return p < period - shut ? 1 : 1 - sin((PI * (p - (period - shut))) / shut);
+}
+
+/** Face shapes, jaw, gaze and blink of this frame. */
+export function applyFace(rig, st, blink = 0) {
+  const f = { ...st.face }, happy = clamp01(f.eyeHappy || 0), shut = max(blink, 1 - min(1, st.eyeOpen)) * (1 - happy);
+  f.blinkL = max(f.blinkL || 0, shut) * (1 - happy);
+  f.blinkR = max(f.blinkR || 0, shut) * (1 - happy);
+  if (st.eyeOpen > 1) f.eyeWide = max(f.eyeWide || 0, min(1, (st.eyeOpen - 1) * 5));
+  const open = (1 - max(f.blinkL, f.blinkR)) * (1 - happy);
+  for (const k of ['eyeWide', 'eyeSquint', 'eyeSad', 'eyeStern']) if (f[k]) f[k] *= open;
+  rig.jaw.rotation.x += 0.42 * (f.jaw || 0);
+  for (const S of ['L', 'R']) {
+    const [x, y] = st.gaze ? st.gaze[S] : st.look;
+    rig['eye' + S].rotation.set(-y, x, 0);
+  }
+  rig.setShapes(f);
 }

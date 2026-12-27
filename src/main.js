@@ -1,8 +1,9 @@
 // Rayu 3D Mascot — scene bootstrap, action playback, UI wiring, WebM/PNG export, QA hooks.
 import * as THREE from 'three';
 import { OrbitControls } from '../vendor/controls/OrbitControls.js';
-import { buildMascot, resetRig } from './model.js';
-import { ACTIONS, ACTION_GROUPS, applyAction, blinkFactor } from './actions.js';
+import { loadMascot, resetRig } from './model.js';
+import { ACTIONS, ACTION_GROUPS, applyAction, applyFace, blinkFactor } from './actions.js';
+import { fitInk } from './look.js';
 
 const $ = (sel) => document.querySelector(sel);
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -12,7 +13,8 @@ const mod = (n, m) => ((n % m) + m) % m;
 const stage = $('#stage');
 const canvas = $('#gl');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, preserveDrawingBuffer: true });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+const pixelRatio = () => clamp(window.devicePixelRatio || 1, 1.5, 2); // a little finer than 1:1 keeps the ink lines smooth
+renderer.setPixelRatio(pixelRatio());
 renderer.setClearColor(0x000000, 0);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 
@@ -28,14 +30,14 @@ controls.autoRotateSpeed = 1.6;
 controls.target.set(0, 1.62, 0);
 
 const VIEWS = {
-  hero: { pos: [0.55, 2.02, 6.95], target: [0, 1.62, 0] },
-  front: { pos: [0, 1.72, 7.1], target: [0, 1.62, 0] },
-  back: { pos: [-0.4, 2.0, -7.1], target: [0, 1.62, 0] },
-  left: { pos: [6.9, 1.9, 0.9], target: [0, 1.62, 0] },
-  right: { pos: [-6.9, 1.9, 0.9], target: [0, 1.62, 0] },
-  closeup: { pos: [0.55, 2.42, 3.35], target: [0, 2.28, 0.02] },
-  torso: { pos: [0.5, 1.72, 3.3], target: [0, 1.55, 0.05] },
-  q34: { pos: [4.4, 2.1, 5.4], target: [0, 1.62, 0] },
+  hero: { pos: [2.70, 2.05, 6.95], target: [0.10, 1.66, 0] }, // same angle as the reference picture
+  front: { pos: [0, 1.85, 7.45], target: [0, 1.66, 0] },
+  back: { pos: [-0.9, 2.1, -7.2], target: [0, 1.62, 0] },
+  left: { pos: [7.2, 1.9, 0.35], target: [0, 1.62, -0.1] },
+  right: { pos: [-7.2, 1.9, 0.35], target: [0, 1.62, -0.1] },
+  closeup: { pos: [1.35, 2.52, 3.35], target: [0.02, 2.36, 0.12] },
+  torso: { pos: [0.9, 1.72, 3.3], target: [0, 1.55, 0.05] },
+  q34: { pos: [4.75, 2.1, 5.45], target: [0, 1.62, 0] },
 };
 
 // ------------------------------------------------------------------ lights
@@ -51,64 +53,32 @@ const rimLight = new THREE.DirectionalLight(0x9fdcff, 0.9);
 rimLight.position.set(-1.5, 3.2, -5.0);
 scene.add(rimLight);
 
-// ------------------------------------------------------------------ soft blob shadow
-{
+// ------------------------------------------------------------------ ground shadow: a soft oval a little wider than the feet
+const ground = (() => {
   const cv = document.createElement('canvas');
   cv.width = cv.height = 256;
   const g = cv.getContext('2d');
-  const grad = g.createRadialGradient(128, 128, 8, 128, 128, 124);
-  grad.addColorStop(0, 'rgba(10,22,60,0.55)');
-  grad.addColorStop(0.55, 'rgba(10,22,60,0.28)');
-  grad.addColorStop(1, 'rgba(10,22,60,0)');
+  const grad = g.createRadialGradient(128, 128, 0, 128, 128, 127);
+  grad.addColorStop(0, 'rgba(62,92,140,0.46)');
+  grad.addColorStop(0.62, 'rgba(62,92,140,0.36)');
+  grad.addColorStop(0.86, 'rgba(62,92,140,0.13)');
+  grad.addColorStop(1, 'rgba(62,92,140,0)');
   g.fillStyle = grad;
   g.fillRect(0, 0, 256, 256);
-  const tex = new THREE.CanvasTexture(cv);
-  const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false });
-  const blob = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 2.4), mat);
-  blob.rotation.x = -Math.PI / 2;
-  blob.position.set(0.12, 0.006, -0.05);
-  blob.renderOrder = -1;
-  scene.add(blob);
-}
+  const mat = new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(cv), transparent: true, depthWrite: false });
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(2.0, 1.5), mat);
+  m.rotation.x = -Math.PI / 2;
+  m.position.set(0, 0.004, 0.06);
+  m.renderOrder = -1;
+  scene.add(m);
+  return m;
+})();
 
-// ------------------------------------------------------------------ mascot
-const { root, rig, extras } = buildMascot();
-scene.add(root);
-
-// "Zzz" sprites for the sleep clip
-{
-  const grp = new THREE.Group();
-  grp.name = 'zzz';
-  grp.visible = false;
-  const cv = document.createElement('canvas');
-  cv.width = cv.height = 128;
-  const ctx = cv.getContext('2d');
-  ctx.font = '900 92px "Arial Rounded MT Bold", "Arial Black", Arial, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.lineJoin = 'round';
-  ctx.lineWidth = 16;
-  ctx.strokeStyle = '#0b1638';
-  ctx.strokeText('Z', 64, 68);
-  ctx.fillStyle = '#8fe8f8';
-  ctx.fillText('Z', 64, 68);
-  const tex = new THREE.CanvasTexture(cv);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  const sprites = [];
-  for (let i = 0; i < 3; i++) {
-    const m = new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, depthTest: false, opacity: 0 });
-    const s = new THREE.Sprite(m);
-    s.visible = false;
-    s.renderOrder = 10;
-    grp.add(s);
-    sprites.push(s);
-  }
-  root.add(grp);
-  rig.extras.zzzGroup = grp;
-  rig.extras.zzz = sprites;
-}
+// ------------------------------------------------------------------ mascot (arrives after the page, see "boot")
+let root, rig, extras;
 
 // ------------------------------------------------------------------ state
+let recordingBusy = false;
 const state = {
   action: ACTIONS[0],
   time: 0,
@@ -123,12 +93,16 @@ const state = {
   draggingTimeline: false,
 };
 
+const FIT = 0.9; // width : height that shows the whole fox; narrower stages (phones) step back
+let lastView = 'hero';
 function setView(name) {
   const v = VIEWS[name] || VIEWS.hero;
-  camera.position.set(v.pos[0], v.pos[1], v.pos[2]);
+  lastView = name;
   controls.target.set(v.target[0], v.target[1], v.target[2]);
+  camera.position.set(v.pos[0], v.pos[1], v.pos[2]).sub(controls.target).multiplyScalar(Math.max(1, FIT / camera.aspect)).add(controls.target);
   controls.update();
 }
+controls.addEventListener('start', () => { lastView = null; }); // from here on the visitor holds the camera
 
 function resize() {
   const w = Math.max(2, stage.clientWidth);
@@ -136,8 +110,31 @@ function resize() {
   renderer.setSize(w, h, false);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
+  if (lastView && camera.aspect < FIT) setView(lastView);
 }
-new ResizeObserver(resize).observe(stage);
+new ResizeObserver(() => { if (!recordingBusy) resize(); }).observe(stage);
+
+// ------------------------------------------------------------------ soft change from one clip to the next
+const fade = { left: 0, time: 0.22, q: [], p: [], face: [] };
+function keepPose() {
+  if (!rig || !state.playing) return;
+  rig.poseNodes.forEach((n, i) => {
+    (fade.q[i] ||= new THREE.Quaternion()).copy(n.quaternion);
+    (fade.p[i] ||= new THREE.Vector3()).copy(n.position);
+  });
+  fade.face = [...rig.faceWeights];
+  fade.left = fade.time;
+}
+function blendPose(dt) {
+  if (fade.left <= 0) return;
+  fade.left -= dt;
+  const x = clamp(fade.left / fade.time, 0, 1), k = x * x * (3 - 2 * x);
+  rig.poseNodes.forEach((n, i) => {
+    n.quaternion.slerp(fade.q[i], k);
+    n.position.lerp(fade.p[i], k);
+  });
+  fade.face.forEach((w, i) => { rig.faceWeights[i] += (w - rig.faceWeights[i]) * k; });
+}
 
 // ------------------------------------------------------------------ frame evaluation
 function evalFrame(dt) {
@@ -156,24 +153,17 @@ function evalFrame(dt) {
   }
   const t = state.loop ? mod(state.time, A.dur) : Math.min(state.time, A.dur);
   const st = applyAction(A, t, rig, resetRig);
-  // layered breathing on top of every clip
-  rig.spine.position.y += 0.004 * Math.sin(state.clock * 2.1);
   // layered blinking
   state.blinkTime += dt;
-  const bf = st.eyeOpen <= 0.25 ? 1 : blinkFactor(state.blinkTime, 0);
-  const eye = st.eyeOpen <= 0.25 ? st.eyeOpen : st.eyeOpen * bf;
-  rig.eyeL.scale.y = eye;
-  rig.eyeR.scale.y = eye;
-  if (bf < 1 && st.eyeOpen > 0.25) {
-    rig.browL.position.y -= (1 - bf) * 0.022;
-    rig.browR.position.y -= (1 - bf) * 0.022;
-  }
+  applyFace(rig, st, st.eyeOpen <= 0.25 ? 0 : 1 - blinkFactor(state.blinkTime, 0));
+  blendPose(dt);
   state.clock += dt;
   return t;
 }
 
 function renderOnce() {
   controls.update();
+  fitInk(camera, renderer.domElement.height);
   renderer.render(scene, camera);
 }
 
@@ -183,15 +173,12 @@ function tick(ts) {
   const dt = Math.min(0.05, Math.max(0, (ts - lastTs) / 1000));
   lastTs = ts;
   if (state.playing) evalFrame(dt);
-  else if (state.forceEval) {
-    state.forceEval = false;
-  }
   renderOnce();
   updateHud(dt);
 }
 
 // ------------------------------------------------------------------ static evaluation (QA / seek)
-function renderStatic(t) {
+function renderStatic(t, blink = 0) {
   state.playing = false;
   state.time = t;
   state.blinkTime = 0;
@@ -199,8 +186,7 @@ function renderStatic(t) {
   const A = state.action;
   const tt = mod(t, A.dur);
   const st = applyAction(A, tt, rig, resetRig);
-  rig.eyeL.scale.y = st.eyeOpen;
-  rig.eyeR.scale.y = st.eyeOpen;
+  applyFace(rig, st, blink);
   renderOnce();
 }
 
@@ -237,6 +223,7 @@ const timeLabel = $('#timeLabel');
 function selectAction(id, { silent = false } = {}) {
   const a = ACTIONS.find((x) => x.id === id);
   if (!a) return;
+  keepPose();
   state.action = a;
   state.time = 0;
   state.blinkTime = 0;
@@ -317,6 +304,8 @@ if (timeline) {
     const A = state.action;
     state.time = (parseInt(timeline.value, 10) / 1000) * A.dur;
     state.blinkTime = 0;
+    fade.left = 0;
+    if (rig) evalFrame(0); // the fox follows the handle
     syncTransport();
   });
   timeline.addEventListener('change', () => {
@@ -457,6 +446,9 @@ function downloadBlob(blob, filename) {
   setTimeout(() => URL.revokeObjectURL(url), 4000);
 }
 
+/** On a narrow stage the camera stands further back (see setView); a square picture does not need that. */
+const squareStep = () => clamp(camera.aspect / FIT, 0.5, 1);
+
 async function recordAction(actionId, opts = {}) {
   const size = opts.size || 512;
   const loops = opts.loops || 1;
@@ -482,11 +474,8 @@ async function recordAction(actionId, opts = {}) {
   if (opts.background) setBackground(opts.background);
   selectAction(actionId, { silent: true });
 
-  // square framing (pull back so the whole silhouette fits in 1:1)
-  const stageAspect = Math.max(0.4, stage.clientWidth / Math.max(1, stage.clientHeight));
-  const dir = camera.position.clone().sub(controls.target);
-  const k = stageAspect > 1 ? Math.sqrt(stageAspect) * 0.97 : 1;
-  camera.position.copy(controls.target).add(dir.multiplyScalar(k));
+  // square framing: same height as on the stage
+  camera.position.sub(controls.target).multiplyScalar(squareStep()).add(controls.target);
   camera.aspect = 1;
   camera.updateProjectionMatrix();
   renderer.setPixelRatio(1);
@@ -498,6 +487,7 @@ async function recordAction(actionId, opts = {}) {
   state.loop = false;
   state.playing = true;
   state.speed = 1;
+  fade.left = 0; // the clip starts exactly on its first frame
 
   const stream = canvas.captureStream(fps);
   const mime = pickMime();
@@ -542,11 +532,11 @@ async function recordAction(actionId, opts = {}) {
   selectAction(save.actionId, { silent: true });
   state.time = save.time;
   if (opts.background) setBackground(save.bg);
+  evalFrame(0); // back to the pose from before
   controls.update();
   return { blob, mime, bytes: blob.size, size, loops, dur: endAt, action: actionId };
 }
 
-let recordingBusy = false;
 $('#btnRecord')?.addEventListener('click', async () => {
   if (recordingBusy) return;
   const btn = $('#btnRecord');
@@ -574,30 +564,33 @@ $('#btnRecord')?.addEventListener('click', async () => {
   }
 });
 
-$('#btnPng')?.addEventListener('click', () => {
-  // re-render at 1024×1024 for a crisp still, then restore
-  const savePr = renderer.getPixelRatio();
-  const saveW = stage.clientWidth;
-  const saveH = stage.clientHeight;
-  const saveAspect = camera.aspect;
-  const dir = camera.position.clone().sub(controls.target);
-  const sa = saveW / Math.max(1, saveH);
-  if (sa > 1) camera.position.copy(controls.target).add(dir.multiplyScalar(Math.sqrt(sa)));
+/** The current frame as a square PNG with a transparent background: drawn twice as large, then scaled down. */
+function stillPng(size = 1024) {
+  const save = { pos: camera.position.clone(), aspect: camera.aspect, pr: renderer.getPixelRatio() };
+  camera.position.sub(controls.target).multiplyScalar(squareStep()).add(controls.target);
+  camera.lookAt(controls.target);
   camera.aspect = 1;
   camera.updateProjectionMatrix();
-  renderer.setPixelRatio(1);
-  renderer.setSize(1024, 1024, false);
-  controls.update();
+  renderer.setPixelRatio(2);
+  renderer.setSize(size, size, false);
+  fitInk(camera, size * 2);
   renderer.render(scene, camera);
-  canvas.toBlob((blob) => {
-    if (blob) downloadBlob(blob, `rayu-${state.action.id}-still.png`);
-    renderer.setPixelRatio(savePr);
-    resize();
-    camera.aspect = saveAspect;
-    camera.updateProjectionMatrix();
-    camera.position.copy(controls.target).add(dir.multiplyScalar(sa > 1 ? 1 / Math.sqrt(sa) : 1));
-    controls.update();
-  }, 'image/png');
+  const out = document.createElement('canvas');
+  out.width = out.height = size;
+  const ctx = out.getContext('2d');
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(canvas, 0, 0, size, size);
+  renderer.setPixelRatio(save.pr);
+  renderer.setSize(Math.max(2, stage.clientWidth), Math.max(2, stage.clientHeight), false);
+  camera.aspect = save.aspect;
+  camera.position.copy(save.pos);
+  camera.updateProjectionMatrix();
+  renderOnce();
+  return new Promise((res) => out.toBlob(res, 'image/png'));
+}
+$('#btnPng')?.addEventListener('click', async () => {
+  const blob = await stillPng();
+  if (blob) downloadBlob(blob, `rayu-${state.action.id}-still.png`);
 });
 
 const toastEl = $('#toast');
@@ -616,7 +609,18 @@ resize();
 selectAction(state.action.id, { silent: true });
 syncTransport();
 setBackground('light');
+
+const loader = $('#loading');
+({ root, rig, extras } = await loadMascot(new URL('../assets/rayu.glb', import.meta.url).href, (p) => {
+  if (loader) loader.style.setProperty('--p', p.toFixed(3));
+}).catch((err) => {
+  if (loader) loader.classList.add('failed');
+  throw err;
+}));
+scene.add(root);
 state.blinkTime = 0;
+evalFrame(0);
+renderOnce();
 requestAnimationFrame((ts) => {
   lastTs = ts;
   tick(ts);
@@ -634,10 +638,10 @@ window.__mascot = {
     state.loop = true;
     renderStatic(0);
   },
-  seek(t) {
+  seek(t, blink = 0) {
     state.playing = false;
     state.loop = true;
-    renderStatic(t);
+    renderStatic(t, blink);
   },
   play() {
     state.playing = true;
@@ -668,6 +672,7 @@ window.__mascot = {
     controls.autoRotate = !!v;
   },
   recordAction,
+  stillPng,
   lastRecord: null,
   rendererInfo: () => ({
     calls: renderer.info.render.calls,
