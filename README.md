@@ -249,7 +249,7 @@ Last run (`qa/qa_report.json`): **PASS = true**
 | 27 actions in API **and** 27 DOM buttons | ✅ |
 | Real click switches action (`#nowTitle` → "Dance") | ✅ |
 | Dragging the timeline moves the fox | ✅ |
-| Phone (390 × 844): whole fox visible, no sideways scrolling | ✅ `ui_phone.png` |
+| Phone (390 × 664): whole fox visible, no sideways scrolling | ✅ `ui_phone.png` |
 | Every action visibly moves (3 frames/action, mean abs pixel diff > 1.0) | ✅ min = **2.73** (`point`) |
 | Every loop closes without a jump (end pose against start pose) | ✅ largest gap = **0.0025** (`cheer`) |
 | Actions have distinct poses (pairwise mid-frame diff > 2.0) | ✅ min = **6.35** (`wave` vs `thumbsup`) |
@@ -278,7 +278,7 @@ Proofs in `qa/`:
 
 * Actions are original procedural animations; the sticker numbers in the panel are the
   pack stickers whose reaction each clip mirrors (the zip is a mixed Telegram reaction pack).
-* Tested in headless Chrome (ANGLE/Metal GPU) via Playwright; the page uses
-  standard WebGL2 + MediaRecorder APIs available in current browsers.
+* Tested with Playwright, without a window: Chrome (full QA run), and a shorter test in the engines
+  of Safari (WebKit 27, iPhone size) and Firefox 162: model, actions, PNG and WebM export.
 * Licences of what was used: Three.js, GLTFLoader and OrbitControls — MIT; TripoSG — MIT;
   FLUX.2 [klein] 4B — Apache 2.0. All of them allow commercial use.

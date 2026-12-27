@@ -221,7 +221,7 @@ body.ready .loading { opacity: 0; visibility: hidden; }
 @keyframes pulse { 50% { filter: brightness(1.2); box-shadow: 0 0 0 6px rgba(255, 92, 122, 0.25); } }
 
 .scrub { display: flex; align-items: center; gap: 10px; flex: 1 1 180px; min-width: 120px; }
-#timeline { flex: 1; -webkit-appearance: none; appearance: none; height: 6px; border-radius: 99px; background: rgba(11, 18, 56, 0.12); outline: none; }
+#timeline { flex: 1; min-width: 0; -webkit-appearance: none; appearance: none; height: 6px; border-radius: 99px; background: rgba(11, 18, 56, 0.12); outline: none; }
 #timeline::-webkit-slider-thumb {
   -webkit-appearance: none; width: 16px; height: 16px; border-radius: 50%;
   background: linear-gradient(140deg, #30c7e8, #1d74e8); border: 2px solid #fff; box-shadow: 0 4px 10px -3px rgba(29, 116, 232, 0.8); cursor: grab;
@@ -312,4 +312,10 @@ select {
   .top-chips { display: none; }
   .seg button { padding: 6px 8px; }
   #timeLabel { min-width: 0; }
+  .scrub { flex: 1 1 100%; }
+  /* a low title card, so that the ears stay visible */
+  .stage-hud.top { left: 12px; right: 12px; top: 10px; }
+  .now-playing { padding: 6px 13px 8px 7px; row-gap: 5px; column-gap: 9px; border-radius: 15px; }
+  .now-ico { width: 30px; height: 30px; border-radius: 10px; font-size: 16px; }
+  .now-txt i { display: none; }
 }

@@ -101,7 +101,7 @@
    "title": "Jump for Joy",
    "dur": 1.25,
    "motion_diff": [
-    16.52,
+    16.51,
     17.51
    ],
    "seam": 0.0001,
@@ -126,7 +126,7 @@
    "dur": 0.72,
    "motion_diff": [
     11.66,
-    8.21
+    8.2
    ],
    "seam": 0.0007,
    "largest_step": 0.3237,
@@ -293,7 +293,7 @@
    "title": "Hmm\u2026 Think",
    "dur": 2.6,
    "motion_diff": [
-    4.17,
+    4.16,
     4.45
    ],
    "seam": 0.0003,

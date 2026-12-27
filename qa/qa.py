@@ -157,7 +157,7 @@ def main():
         print(f"[2] UI screenshots saved · click → nowTitle = {now_title!r}")
 
         # a phone: same page, small and upright
-        phone = browser.new_page(viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, has_touch=True)
+        phone = browser.new_page(viewport={"width": 390, "height": 664}, device_scale_factor=2, is_mobile=True, has_touch=True)
         phone.on("pageerror", lambda e: logs.append(("pageerror", "phone: " + str(e))))
         phone.goto(URL, wait_until="load")
         phone.wait_for_function(READY, timeout=30000)

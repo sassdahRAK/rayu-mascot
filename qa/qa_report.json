@@ -20,8 +20,8 @@
  "console_errors": [],
  "load": {
   "model_bytes": 4233128,
-  "model_ms": 5,
-  "ready_ms": 235
+  "model_ms": 4,
+  "ready_ms": 201
  },
  "webgl": {
   "calls": 5,
@@ -52,19 +52,19 @@
  "webm": {
   "path": "qa/rayu-wave-512.webm",
   "mime": "video/webm;codecs=vp9",
-  "bytes": 458617,
+  "bytes": 460635,
   "stream": {
    "codec_name": "vp9",
    "width": 512,
    "height": 512,
-   "r_frame_rate": "60/1",
+   "r_frame_rate": "30/1",
    "tags": {
     "alpha_mode": "1"
    }
   },
   "format": {
    "duration": "1.900000",
-   "size": "458617"
+   "size": "460635"
   },
   "alpha": {
    "corner": 0,
