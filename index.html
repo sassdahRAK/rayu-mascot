@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>RAYU · 3D Mascot Studio</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Crect x='2' y='2' width='44' height='44' rx='13' fill='%231d74e8'/%3E%3Cpath d='M11 15 L16 6 L21 13 Z M27 13 L32 6 L37 15 Z' fill='%23f7fbff'/%3E%3Cpath d='M13 15 Q24 10 35 15 L33 27 Q27 35 24 37 Q21 35 15 27 Z' fill='%23f7fbff'/%3E%3C/svg%3E" />
+  <meta name="description" content="Interactive 3D avatar of the Rayu fox mascot with a 27-action sticker library, preview and WebM export." />
+  <link rel="stylesheet" href="./styles.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./vendor/three.module.js",
+        "three/addons/": "./vendor/"
+      }
+    }
+  </script>
+</head>
+<body data-bg="light">
+  <div class="app">
+    <!-- ============================== TOP BAR ============================== -->
+    <header class="topbar">
+      <div class="brand">
+        <span class="mark" aria-hidden="true">
+          <svg viewBox="0 0 48 48" width="44" height="44">
+            <defs>
+              <linearGradient id="mg" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0" stop-color="#30c7e8" />
+                <stop offset="0.55" stop-color="#1d74e8" />
+                <stop offset="1" stop-color="#0b1238" />
+              </linearGradient>
+            </defs>
+            <rect x="2" y="2" width="44" height="44" rx="13" fill="url(#mg)" />
+            <path d="M11 15 L16 6 L21 13 Z" fill="#f7fbff" />
+            <path d="M27 13 L32 6 L37 15 Z" fill="#f7fbff" />
+            <path d="M13 15 Q24 10 35 15 L33 27 Q27 35 24 37 Q21 35 15 27 Z" fill="#f7fbff" />
+            <path d="M19 21 L24 25 L29 21 L27 27 Q24 30 21 27 Z" fill="#1d74e8" />
+            <circle cx="19.5" cy="19" r="1.6" fill="#0b1238" />
+            <circle cx="28.5" cy="19" r="1.6" fill="#0b1238" />
+          </svg>
+        </span>
+        <div class="brand-text">
+          <h1>RAYU <em>3D MASCOT</em></h1>
+          <p>rayu-mascot.png → interactive WebGL avatar · action library · WebM sticker export</p>
+        </div>
+      </div>
+      <div class="top-chips">
+        <span class="chip"><i class="dot cyan"></i>WebGL · Three.js r160</span>
+        <span class="chip"><i class="dot blue"></i><span id="chipCount">27</span> actions</span>
+        <span class="chip hide-sm"><i class="dot navy"></i>offline-ready</span>
+      </div>
+    </header>
+
+    <!-- ============================== LAYOUT ============================== -->
+    <main class="layout">
+      <!-- ---------------------------- STAGE COLUMN ---------------------------- -->
+      <section class="stage-col">
+        <div class="stage-wrap" id="stageWrap">
+          <div class="stage-bg" aria-hidden="true"></div>
+          <div id="stage">
+            <canvas id="gl" aria-label="3D Rayu fox mascot viewport"></canvas>
+          </div>
+
+          <div class="stage-hud top">
+            <div class="now-playing">
+              <span class="now-ico" id="nowIcon">👋</span>
+              <div class="now-txt">
+                <b id="nowTitle">Hello · Wave</b>
+                <i id="nowMeta">1.90s · seamless loop</i>
+              </div>
+              <div class="now-progress"><span id="progressBar"></span></div>
+            </div>
+            <div class="hint">Drag to orbit · scroll to zoom · right-drag to pan</div>
+          </div>
+
+          <button class="hud-btn reset-view" data-view="hero" title="Reset camera">⌂</button>
+        </div>
+
+        <!-- ---------------------------- CONTROL DECK ---------------------------- -->
+        <div class="deck">
+          <div class="deck-row transport">
+            <button id="btnPlay" class="btn icon-btn primary" title="Play / Pause (Space)">⏸ <span>Pause</span></button>
+            <button id="btnRestart" class="btn icon-btn" title="Restart clip">↺</button>
+            <button id="btnPrev" class="btn icon-btn" title="Previous action (←)">⏮</button>
+            <button id="btnNext" class="btn icon-btn" title="Next action (→)">⏭</button>
+            <div class="scrub">
+              <input id="timeline" type="range" min="0" max="1000" value="0" aria-label="Clip timeline" />
+              <span id="timeLabel">0.00 / 1.90s</span>
+            </div>
+            <label class="chk"><input type="checkbox" id="chkLoop" checked /> <span>Loop</span></label>
+            <label class="chk"><input type="checkbox" id="chkRotate" /> <span>Turntable</span></label>
+          </div>
+          <div class="deck-row tools">
+            <div class="seg" id="bgSeg" title="Background">
+              <button data-bg="light" class="on">Light</button>
+              <button data-bg="dark">Dark</button>
+              <button data-bg="checker">Alpha</button>
+            </div>
+            <div class="seg views" title="Camera views">
+              <button data-view="hero">Hero</button>
+              <button data-view="front">Front</button>
+              <button data-view="q34">¾</button>
+              <button data-view="back">Back</button>
+              <button data-view="closeup">Close-up</button>
+            </div>
+            <span class="spacer"></span>
+            <select id="speedSel" title="Playback speed" aria-label="Playback speed">
+              <option value="0.5">0.5×</option>
+              <option value="1" selected>1×</option>
+              <option value="1.5">1.5×</option>
+              <option value="2">2×</option>
+            </select>
+            <select id="selLoops" title="Loops in exported WebM" aria-label="Loops to record">
+              <option value="1" selected>1 loop</option>
+              <option value="2">2 loops</option>
+              <option value="3">3 loops</option>
+            </select>
+            <select id="selSize" title="WebM export size" aria-label="WebM export size">
+              <option value="512" selected>512×512 · sticker</option>
+              <option value="720">720×720</option>
+              <option value="1080">1080×1080</option>
+            </select>
+            <button id="btnPng" class="btn" title="Download a 1024px PNG still">PNG still</button>
+            <button id="btnRecord" class="btn primary rec-btn" title="Record the current action to WebM">● <span>Record WebM</span></button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ---------------------------- ACTION PANEL ---------------------------- -->
+      <aside class="panel">
+        <div class="panel-head">
+          <div>
+            <h2>Action Library</h2>
+            <p>Every clip mirrors a reaction from the Telegram sticker pack.</p>
+          </div>
+          <span class="pill" id="actionCount">27</span>
+        </div>
+        <div id="actions" class="action-list" role="listbox" aria-label="Mascot actions"></div>
+        <div class="panel-foot">
+          <span class="kbd">Space</span> play/pause
+          <span class="kbd">←</span><span class="kbd">→</span> switch action
+          <span class="kbd">1–9</span> quick pick
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <div id="toast" role="status" aria-live="polite"></div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>

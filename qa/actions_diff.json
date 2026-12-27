@@ -1,0 +1,281 @@
+{
+ "actions": [
+  {
+   "id": "wave",
+   "title": "Hello \u00b7 Wave",
+   "dur": 1.9,
+   "motion_diff": [
+    4.55,
+    6.42
+   ],
+   "min_pair_diff": 5.41
+  },
+  {
+   "id": "idle",
+   "title": "Idle \u00b7 Breathe",
+   "dur": 3.6,
+   "motion_diff": [
+    2.51,
+    4.86
+   ],
+   "min_pair_diff": 5.41
+  },
+  {
+   "id": "nod",
+   "title": "Yes \u00b7 Nod",
+   "dur": 0.95,
+   "motion_diff": [
+    4.58,
+    1.11
+   ],
+   "min_pair_diff": 5.41
+  },
+  {
+   "id": "shake",
+   "title": "No \u00b7 Shake",
+   "dur": 0.95,
+   "motion_diff": [
+    5.19,
+    5.74
+   ],
+   "min_pair_diff": 5.41
+  },
+  {
+   "id": "thumbsup",
+   "title": "OK \u00b7 Thumbs Up",
+   "dur": 1.6,
+   "motion_diff": [
+    5.33,
+    7.25
+   ],
+   "min_pair_diff": 5.41
+  },
+  {
+   "id": "clap",
+   "title": "Clap",
+   "dur": 0.9,
+   "motion_diff": [
+    7.35,
+    6.39
+   ],
+   "min_pair_diff": 5.41
+  },
+  {
+   "id": "cheer",
+   "title": "Cheer \u00b7 Hooray",
+   "dur": 1.1,
+   "motion_diff": [
+    9.05,
+    6.5
+   ],
+   "min_pair_diff": 5.41
+  },
+  {
+   "id": "love",
+   "title": "Send Love",
+   "dur": 2.6,
+   "motion_diff": [
+    7.42,
+    10.09
+   ],
+   "min_pair_diff": 5.41
+  },
+  {
+   "id": "jump",
+   "title": "Jump for Joy",
+   "dur": 1.25,
+   "motion_diff": [
+    15.75,
+    16.29
+   ],
+   "min_pair_diff": 5.41
+  },
+  {
+   "id": "dance",
+   "title": "Dance",
+   "dur": 2.4,
+   "motion_diff": [
+    11.09,
+    11.13
+   ],
+   "min_pair_diff": 5.41
+  },
+  {
+   "id": "run",
+   "title": "Run",
+   "dur": 0.72,
+   "motion_diff": [
+    8.26,
+    8.58
+   ],
+   "min_pair_diff": 5.41
+  },
+  {
+   "id": "walk",
+   "title": "Walk",
+   "dur": 1.15,
+   "motion_diff": [
+    5.57,
+    7.06
+   ],
+   "min_pair_diff": 5.41
+  },
+  {
+   "id": "spin",
+   "title": "Spin",
+   "dur": 1.5,
+   "motion_diff": [
+    12.72,
+    10.21
+   ],
+   "min_pair_diff": 5.41
+  },
+  {
+   "id": "stretch",
+   "title": "Wake-Up Stretch",
+   "dur": 2.8,
+   "motion_diff": [
+    8.79,
+    7.86
+   ],
+   "min_pair_diff": 5.41
+  },
+  {
+   "id": "peek",
+   "title": "Peek-a-Boo",
+   "dur": 2.2,
+   "motion_diff": [
+    10.26,
+    12.06
+   ],
+   "min_pair_diff": 5.41
+  },
+  {
+   "id": "sit",
+   "title": "Sit & Rest",
+   "dur": 3.2,
+   "motion_diff": [
+    3.72,
+    5.64
+   ],
+   "min_pair_diff": 5.41
+  },
+  {
+   "id": "laugh",
+   "title": "LOL \u00b7 Laugh",
+   "dur": 1.2,
+   "motion_diff": [
+    6.21,
+    5.96
+   ],
+   "min_pair_diff": 5.41
+  },
+  {
+   "id": "cool",
+   "title": "Cool Shades",
+   "dur": 2.8,
+   "motion_diff": [
+    6.33,
+    8.91
+   ],
+   "min_pair_diff": 5.41
+  },
+  {
+   "id": "dizzy",
+   "title": "Dizzy",
+   "dur": 2,
+   "motion_diff": [
+    10.75,
+    11.03
+   ],
+   "min_pair_diff": 5.41
+  },
+  {
+   "id": "sad",
+   "title": "Sad \u00b7 Rain",
+   "dur": 2.8,
+   "motion_diff": [
+    5.33,
+    7.51
+   ],
+   "min_pair_diff": 5.41
+  },
+  {
+   "id": "cry",
+   "title": "Cry",
+   "dur": 1.5,
+   "motion_diff": [
+    5.32,
+    4.98
+   ],
+   "min_pair_diff": 5.41
+  },
+  {
+   "id": "panic",
+   "title": "Shock \u00b7 Panic",
+   "dur": 1.2,
+   "motion_diff": [
+    8.55,
+    7.79
+   ],
+   "min_pair_diff": 5.41
+  },
+  {
+   "id": "sleep",
+   "title": "Sleep",
+   "dur": 3.2,
+   "motion_diff": [
+    5.93,
+    8.73
+   ],
+   "min_pair_diff": 5.41
+  },
+  {
+   "id": "shy",
+   "title": "Shy",
+   "dur": 2.4,
+   "motion_diff": [
+    6.97,
+    9.32
+   ],
+   "min_pair_diff": 5.41
+  },
+  {
+   "id": "think",
+   "title": "Hmm\u2026 Think",
+   "dur": 2.6,
+   "motion_diff": [
+    3.77,
+    6.18
+   ],
+   "min_pair_diff": 5.41
+  },
+  {
+   "id": "eat",
+   "title": "Eat Noodles",
+   "dur": 1.6,
+   "motion_diff": [
+    7.3,
+    9.05
+   ],
+   "min_pair_diff": 5.41
+  },
+  {
+   "id": "point",
+   "title": "Look \u00b7 Point",
+   "dur": 2,
+   "motion_diff": [
+    6.82,
+    9.0
+   ],
+   "min_pair_diff": 5.41
+  }
+ ],
+ "min_pair_diff": {
+  "value": 5.41,
+  "pair": [
+   "idle",
+   "nod"
+  ]
+ }
+}

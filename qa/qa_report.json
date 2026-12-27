@@ -1,0 +1,54 @@
+{
+ "url": "http://127.0.0.1:8787/",
+ "checks": {
+  "webgl_rendered": true,
+  "27_actions": true,
+  "ui_click_switches_action": true,
+  "every_action_moves": true,
+  "actions_distinct_poses": true,
+  "webm_playable": true,
+  "state_restored_after_record": true,
+  "no_console_errors": true
+ },
+ "console_errors": [],
+ "webgl": {
+  "calls": 376,
+  "triangles": 192918,
+  "geometries": 214,
+  "textures": 2,
+  "programs": 4,
+  "gl": {
+   "version": "WebGL 2.0 (OpenGL ES 3.0 Chromium)",
+   "vendor": "WebKit"
+  },
+  "webgl2": true
+ },
+ "action_count": 27,
+ "dom_action_buttons": 27,
+ "min_motion_diff": 1.11,
+ "min_pairwise_pose_diff": 5.41,
+ "webm": {
+  "path": "/Users/mac/Documents/rebranding-rayu /mascot/avatar-3d/qa/rayu-wave-512.webm",
+  "mime": "video/webm;codecs=vp9",
+  "bytes": 433259,
+  "stream": {
+   "codec_name": "vp9",
+   "width": 512,
+   "height": 512,
+   "r_frame_rate": "30000/1001",
+   "tags": {
+    "alpha_mode": "1"
+   }
+  },
+  "format": {
+   "duration": "1.900000",
+   "size": "433259"
+  }
+ },
+ "post_record_state": {
+  "cur": "point",
+  "w": true,
+  "bg": "light"
+ },
+ "PASS": true
+}
