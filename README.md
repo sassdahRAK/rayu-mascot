@@ -1,13 +1,14 @@
 # RAYU · 3D Mascot Studio
 
-Interactive WebGL avatar of the **Rayu fox mascot**, modelled procedurally to match
+Interactive WebGL avatar of the **Rayu fox mascot**: a real, rigged 3D model
+([`assets/rayu.glb`](assets/rayu.glb)) made after
 [`reference/rayu-mascot.png`](reference/rayu-mascot.png), with a **27-clip action library**
 that mirrors the reaction vocabulary of the Telegram sticker pack in
 [`stickers/utya-stickers-tgs.zip`](stickers/utya-stickers-tgs.zip) (plus the 110 extracted
 `stickers/*.tgs`), and **preview, PNG stills and transparent WebM sticker export**.
 
-Everything runs client-side: Three.js r160, OrbitControls, RoundedBoxGeometry and the Rayu
-brand fonts are vendored under `vendor/` and `fonts/`. No build step, no server code — this
+Everything runs client-side: Three.js r160, GLTFLoader, OrbitControls, RoundedBoxGeometry and
+the Rayu brand fonts are vendored under `vendor/` and `fonts/`. No build step, no server code — this
 repository **is** the static site (the studio lives at the repo root).
 
 ![hero](qa/ui_hero_light.png)
@@ -47,7 +48,7 @@ serves `vendor/`, `src/` and every other folder as-is (no Jekyll processing).
 3. **Deploy**
 
 [`vercel.json`](vercel.json) is already configured for static hosting (`cleanUrls`,
-immutable caching for `vendor/`). Vercel serves `.js` as JavaScript by default, so the ES
+immutable caching for `vendor/`, one hour for `assets/`). Vercel serves `.js` as JavaScript by default, so the ES
 module import map loads with no extra headers.
 
 That's it — no environment variables, no build step, no backend.
@@ -69,9 +70,9 @@ That's it — no environment variables, no build step, no backend.
 | --- | --- | --- | --- | --- | --- |
 | 1 | `wave` | Hello · Wave | 1.90s | #85 #129 | Right paw up, palm out, double wave from the elbow; head tilt, tail wag |
 | 2 | `idle` | Idle · Breathe | 3.60s | #91 #119 | Chest breathing, weight shift, ear twitches, lazy tail sway, layered blink |
-| 3 | `nod` | Yes · Nod | 0.95s | #91 | Two crisp nods with a little knee dip |
+| 3 | `nod` | Yes · Nod | 0.95s | #91 | Two crisp nods with a little knee dip, open eyes that stay on you, brows up |
 | 4 | `shake` | No · Shake | 0.95s | #91 | Head shake + raised "stop" palm wagging, stern brows |
-| 5 | `thumbsup` | OK · Thumbs Up | 1.60s | #85 | Fist pump in front of chest, left hand on hip, sway |
+| 5 | `thumbsup` | OK · Thumbs Up | 1.60s | #85 | Thumb up in front of the chest, left hand on hip, a wink |
 | 6 | `clap` | Clap | 0.90s | #91 #160 | Both paws clap in front of the chest (2×/loop), bouncy squash |
 | 7 | `cheer` | Cheer · Hooray | 1.10s | #160 | Both arms overhead pumping, hops on the spot |
 | 8 | `love` | Send Love | 2.60s | #72 #134 | Paws up beside cheeks, five 3D hearts float up and drift out |
@@ -85,27 +86,29 @@ That's it — no environment variables, no build step, no backend.
 | 16 | `sit` | Sit & Rest | 3.20s | #152 #145 #156 | Drops to the floor, legs stretched forward, hands resting, slow breathing |
 | 17 | `laugh` | LOL · Laugh | 1.20s | #96 #157 | Doubled over, hands on belly, 4 belly bounces per loop, squint eyes |
 | 18 | `cool` | Cool Shades | 2.80s | #114 | Sunglasses appear; right hand adjusts them, left hand on hip, groove |
-| 19 | `dizzy` | Dizzy | 2.00s | #115 | Circular head/torso roll, flailing arms, spinning eyes, swirling tail |
-| 20 | `sad` | Sad · Rain | 2.80s | #118 | Drooped ears & tail, hanging arms, slow sigh, sad brows |
-| 21 | `cry` | Cry | 1.50s | #132 #136 | Fists rubbing the eyes, sobbing bounce, head shake |
+| 19 | `dizzy` | Dizzy | 2.00s | #115 | Circular head/torso roll, arms out for balance, eyes going round, three stars circle the head |
+| 20 | `sad` | Sad · Rain | 2.80s | #118 | A small rain cloud follows the head, drops fall around the fox; drooped ears & tail, hanging arms, slow sigh |
+| 21 | `cry` | Cry | 1.50s | #132 #136 | Fists rubbing the eyes, sobbing bounce, round tears spring off both cheeks |
 | 22 | `panic` | Shock · Panic | 1.20s | #136 #103 | Arms thrown up, hops, trembling, wide eyes, bristled tail |
 | 23 | `sleep` | Sleep | 3.20s | #171 #177 | Dozing on the spot, closed eyes, drooped ears, deep breaths, floating **Zzz** sprites |
-| 24 | `shy` | Shy | 2.40s | #153 #134 | Hands clasped in front, toes turned in, blush decals appear, head down |
-| 25 | `think` | Hmm… Think | 2.60s | #114 | Fist taps chin, other arm folded, eyes glance up, toe taps |
-| 26 | `eat` | Eat Noodles | 1.60s | #90 #104 #135 | Hand brings food to the mouth and back (2×/loop), other hand cradles the bowl |
+| 24 | `shy` | Shy | 2.40s | #153 #134 | Fingertips together in front, toes turned in, blushing cheeks, head down |
+| 25 | `think` | Hmm… Think | 2.60s | #114 | Index finger taps the chin, other arm folded, eyes glance up, toe taps |
+| 26 | `eat` | Eat Noodles | 1.60s | #90 #104 #135 | Chopsticks lift noodles from the bowl to the mouth (2×/loop), other hand cradles the bowl |
 | 27 | `point` | Look · Point | 2.00s | #85 | Arm points forward with two jabs, hand on hip, lean-in |
 
-Extras that appear only inside their clip are plain scene objects: `extras.shades`
-(sunglasses), `extras.blush`, `extras.hearts` (5 extruded hearts) and `extras.zzz`
-(3 sprite letters). A **blink layer** runs on top of every clip (unless the clip sets
-`eyeOpen ≤ 0.25`, e.g. sleep/cry/cool/laugh), plus a tiny breathing offset.
+Things that appear only inside their clip live in `src/extras.js`: sunglasses, blush (part of
+the paint shader), five hearts, "Zzz" letters, tears, the rain cloud, three stars and the
+bowl of noodles with chopsticks. A **blink layer** runs on top of every clip (unless the clip
+closes the eyes itself), and when you switch actions the pose glides into the new clip.
+
+![All 27 actions](qa/actions_sheet.png)
 
 ## WebM export
 
 `● Record WebM` (and `window.__mascot.recordAction(id, {size, loops, fps})`) records the
 live WebGL canvas with `canvas.captureStream()` + `MediaRecorder`:
 
-* Square framing is applied automatically (camera pulled back to fit the 1:1 frame),
+* Square framing is applied automatically (same height as on the stage),
   512×512 (Telegram video-sticker size), 720×720 or 1080×1080.
 * Codec: VP9 (`video/webm;codecs=vp9`, falls back to VP8).
 * **Transparency is preserved** (`alpha_mode=1` in the WebM — verified by decoding with
@@ -116,64 +119,87 @@ live WebGL canvas with `canvas.captureStream()` + `MediaRecorder`:
   `src/main.js`) — exported clips report `1.90s` etc. instead of "infinite".
 * Recording plays the current action once (or 1–3 loops) in real time, stops itself, and
   triggers a download named `rayu-<action>-<size>.webm`.
-* `PNG still` re-renders at 1024×1024 (square framing) and downloads `rayu-<action>-still.png`.
+* `PNG still` draws the frame at 2048×2048, scales it down to 1024×1024 and downloads `rayu-<action>-still.png`.
 
 Proof from the last QA run: [`qa/rayu-wave-512.webm`](qa/rayu-wave-512.webm) —
-VP9 512×512 @ 30 fps, ~433 KB, 1.90 s, `alpha_mode=1`;
+VP9 512×512 @ 30 fps, ~450 KB, 1.90 s, `alpha_mode=1`;
 frame on checkerboard → [`qa/webm_frame_on_checker.png`](qa/webm_frame_on_checker.png).
 
-## Model — design match against `reference/rayu-mascot.png`
+## The model
 
-Procedurally built from primitives in `src/model.js` (376 draw calls / ~193k triangles,
-no textures except two canvas-generated ones: toon ramp + blob shadow):
+`assets/rayu.glb` is one glTF file (4.2 MB) with everything in it:
 
-* **Head** — big white skull, cyan/blue two-tone iris eyes with highlights & dark rims,
-  navy eyebrows, dark-navy nose, smile + philtrum tubes, muzzle/jaw, **three swept cheek
-  tufts per side** in white → cyan → blue vertex gradients, top hair swoosh, **triangular
-  ears** with deep-blue gradient back/rim, white front shell, bright cyan inner blade on
-  the character-left ear and pale-grey inner on the right (asymmetric like the art), inner
-  tuft wisps.
-* **Hoodie** — navy rounded-box body, **bright-blue upper-chest chevron panels** (vertex
-  gradient), silver zipper + pull, **cyan ribbed hem** with navy blocks, pocket welts,
-  thick collar bars with teal inner lining and a hood bulge behind the neck, fluffy white
-  chest fur, white shoulder panels, **fox-head shield badge** on the left chest (white
-  shield border, blue field, cyan swoosh, white fox silhouette + ears + snout + eye).
-* **Arms** — navy sleeves, cyan bicep band + elbow patch, **ribbed cyan cuffs**, white
-  forearm fur, **fingerless navy gloves** (wristband, cyan plates, knuckle guard, exposed
-  white fingertips + thumb).
-* **Legs** — white baggy pants, **cyan→blue flame markings** on both outer hips/thighs,
-  blue lower-leg "burn" zone with jagged cyan flame tips, ankle joints.
-* **Sneakers** — chunky white soles with **teal outsoles**, teal toe bumper, heel counter
-  + teal heel tab, padded navy ankle collar, tongue + 3 laces, blue side swooshes + instep
-  strap.
-* **Tail** — 5-joint chain solved so it sweeps back → character-left → curls up to shoulder
-  height: deep-blue base → blue → cyan mid → **white fluffy tip**, plus 10 gradient fur
-  tufts along the outer edge.
-* **Shading** — `MeshToonMaterial` with a 4-band `DataTexture` ramp + **inverted-hull
-  outlines** (normal-extrusion `ShaderMaterial`, per-mesh thickness) to echo the 2D sticker
-  line art. Soft radial blob shadow grounds the character on any background.
-* Palette: navy `#1b2c64`, blue `#1d74e8`, cyan `#30c7e8` / teal `#2bd2dc`, ice white
-  `#f7fbff`, outline ink `#0b1537` (brand set: `#0b1238`, `#1d74e8`, `#30c7e8`).
+| | |
+| --- | --- |
+| Meshes | 2 skinned meshes (head, body), 63,064 triangles |
+| Skeleton | 57 joints: spine, neck, head, jaw, hair, 2 per ear, eyes, shoulders, twist joints in both parts of the sleeve, wrists, 2 per finger, legs, feet, toes, 6 for the tail |
+| Face | 13 shapes: blink left/right, happy, wide, squint, sad and stern eyes, brows up/down/sad/stern, smile, sad mouth — plus the jaw joint for the open mouth with teeth and tongue |
+| Textures | 2 painted textures, 2048 × 2048 (one for the head, one for the body), soft contact shadows included |
+| Drawing | 5 draw calls per frame (2 meshes × paint and ink, 1 ground shadow); clips with extras a few more |
+
+The drawn look is made in `src/look.js`: a two-tone shader in the colours of the picture and
+an ink outline (the same mesh once more, pushed outwards, only its back sides). The outline
+keeps its width when you zoom and gets thinner in folds and at fur points.
+
+![Front, side, back](qa/turnaround_sheet.png)
+
+### Change it or build it again
+
+The model is made by the Python scripts in [`model/`](model/), so every shape and colour can
+be changed and built again — on a normal computer, without a GPU, in about two minutes and
+with 6 GB of memory (tested with Python 3.12):
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -r model/requirements.txt
+.venv/bin/python model/build.py                      # writes assets/rayu.glb
+```
+
+| I want to change … | Look in |
+| --- | --- |
+| colours, the badge, patterns on fur and clothes | `paint_head.py`, `paint_body.py`, `data/badge.png` |
+| ears, hair, cheeks | `head.py` (delete `model/cache/` afterwards) |
+| eyes, lids, brows, nose | `face_parts.py`, curves in `traced.py` |
+| mouth, teeth, tongue | `mouth.py` |
+| jacket | `jacket.py` (delete `model/cache/` afterwards) |
+| legs, tail, hands, neck fur | `body_parts.py` |
+| joints and how the skin follows them | `rig.py` |
+
+Or open [`model/rayu.blend`](model/rayu.blend) (saved with Blender 5.3): the same model with its
+skeleton, face shapes and an ink outline, ready to pose and render. After a new build,
+`blender -b --factory-startup -P model/to_blend.py` makes the file again.
+
+### How it was made
+
+1. [FLUX.2 [klein] 4B](https://huggingface.co/black-forest-labs/FLUX.2-klein-4B) drew a model
+   sheet from the reference picture: front, side, back, head, sneaker, badge.
+2. [TripoSG](https://github.com/VAST-AI-Research/TripoSG) turned three of these pictures into rough
+   sculpts: head, body with jacket, sneaker (`model/data/`).
+3. The scripts do the rest: clean and symmetric shapes, new ears, fur, eyes, mouth, hands, legs
+   and tail, the paint, the skeleton and the face shapes.
 
 ## Rig & animation system
 
 ```
-root (whole-body mover / spin)
-└─ hips ── spine ── torso
-   │        ├─ neck → head → earL/R, eyeL/R, browL/R, blush, shades
-   │        ├─ shoulderL → elbowL → wristL (hand)
-   │        └─ shoulderR → elbowR → wristR (hand)
-   ├─ hipL → kneeL → ankleL → shoeL        (same for R)
-   └─ tail1 → tail2 → tail3 → tail4 → tail5
+root
+└─ hips ── spine ── chest ── torso (breathing)
+   │                 ├─ neck → head → jaw, hair, eyeL/R, earL/R → ear2L/R
+   │                 └─ clavL → shoulderL → twistL → elbowL → foreL → wristL → fingers, thumb   (same for R)
+   ├─ hipL → kneeL → ankleL → toeL                                                             (same for R)
+   └─ tail1 → tail2 → … → tail6
 ```
 
-* Every non-mesh node snapshots its rest transform (`userData.rest`); `resetRig()` restores
-  all joints each frame, then the active clip's `update(t, rig, state)` layers rotations /
-  positions on top (additive), so clips never leak state into each other.
-* Clips are plain data: `{ id, title, icon, group, dur, loop, refs, update(t, rig, st) }`
-  in `src/actions.js` — helpers `kf()` (eased keyframes, loops), `squat()/bendLeg()`
-  (planted feet), `tailWave()`, and solved arm poses.
-* `st.eyeOpen` lets a clip override the blink layer; `resetRig()` also hides clip extras.
+* In `src/model.js` every joint gets a holder with its rest position, so **a joint at rest is
+  all zeros** and an arm at zero hangs straight down. `resetRig()` puts everything back to zero
+  each frame, then the clip's `update(t, rig, st)` poses the fox. Clips never leak into each other.
+* Clips are plain data: `{ id, title, icon, group, dur, loop, refs, update(t, rig, st) }` in
+  `src/actions.js`. Their small vocabulary is in `src/pose.js`: `stand()` (hips over planted
+  feet), `torso()`, `look()`, `hand()`, `hang()`, `onHip()`, `wag()`, `ears()`, `kf()` (keyframes).
+* `src/ik.js`: a clip says where a hand or a foot is, the arm or leg follows. `reach(rig, 'R',
+  [x, y, z], { pole, hand })` puts a wrist at a point, `plant()` keeps a shoe on the ground and
+  rolls it over heel and ball.
+* `st.face` holds the face shapes (`smile`, `eyeHappy`, `browUp`, `jaw`, …), `st.look` the gaze,
+  `st.eyeOpen` opens or closes the eyes. The blink layer runs on top.
 * Playback is frame-rate independent (time accumulates in seconds, loops modulo `dur`).
 
 ## Repository layout
@@ -183,12 +209,16 @@ root (whole-body mover / spin)
 ├─ index.html               # page shell + import map (this is the site root)
 ├─ styles.css               # brand-styled UI (Rayu fonts, light/dark/alpha themes)
 ├─ serve.sh                 # local http.server helper (serves repo root, port 8787)
+├─ assets/                  # rayu.glb (the model), rayu-still.webp (shown while it loads)
 ├─ src/
-│  ├─ util.js               # palette, toon ramp, outline hull, geometry builders, gradients
-│  ├─ model.js              # the fox: ~190 meshes, rig, extras, resetRig()
-│  ├─ actions.js            # 27 clips + helpers + blink layer
-│  └─ main.js               # renderer, lights, OrbitControls, UI, WebM/PNG export, QA API
-├─ vendor/                  # three.module.js (r160), controls/OrbitControls.js, RoundedBoxGeometry.js
+│  ├─ main.js               # renderer, camera, UI, loading, WebM/PNG export, QA API
+│  ├─ model.js              # loads the model, prepares the skeleton, resetRig()
+│  ├─ look.js               # paint shader and ink outline
+│  ├─ actions.js            # 27 clips + blink layer
+│  ├─ pose.js, ik.js        # vocabulary of the clips, arms and legs that follow a target
+│  ├─ extras.js, util.js    # sunglasses, hearts, rain cloud, noodles …
+├─ model/                   # sources of the model: scripts, sculpts, Blender file
+├─ vendor/                  # three.module.js (r160), GLTFLoader, OrbitControls, RoundedBoxGeometry
 ├─ fonts/                   # Rayu-Regular.woff, RayuCustom-Regular.woff
 ├─ qa/                      # proofs (see below) + qa.py harness
 ├─ reference/               # rayu-mascot.png — reference art the 3D model matches
@@ -200,42 +230,55 @@ root (whole-body mover / spin)
 
 `window.__mascot` automation API: `actions()`, `setAction(id)`, `seek(t)`, `play()`,
 `pause()`, `setView(name)`, `setCamera(...)`, `setBackground(mode)`, `setAutoRotate(b)`,
-`recordAction(id, {size, loops})`, `rendererInfo()`, `screenshot()`, `rig`, `scene`, `state`.
+`recordAction(id, {size, loops})`, `stillPng(size)`, `rendererInfo()`, `screenshot()`, `rig`,
+`scene`, `state`.
 
 ## QA — how it was verified
 
 ```bash
-python3.14 qa/qa.py         # starts http.server on :8787 if needed, drives headless Chrome
+python3 qa/qa.py            # starts http.server on :8787 if needed, drives headless Chrome
 ```
 
 Last run (`qa/qa_report.json`): **PASS = true**
 
 | Check | Result |
 | --- | --- |
-| WebGL renders | WebGL 2.0, 376 draw calls, 192,918 triangles, 0 console errors/warnings |
+| Model arrives, two skinned meshes with one skeleton | ✅ 57 joints, 13 face shapes, 63,064 triangles |
+| WebGL renders | ✅ WebGL 2.0, 5 draw calls, 126,130 triangles with outline |
+| Look while loading, message when the model cannot be loaded | ✅ `ui_loading.png` |
 | 27 actions in API **and** 27 DOM buttons | ✅ |
 | Real click switches action (`#nowTitle` → "Dance") | ✅ |
-| Every action visibly moves (3 frames/action, mean abs pixel diff > 1.0) | ✅ min = **1.11** (`nod`) … 16.3 (`jump`) |
-| Actions have distinct poses (pairwise mid-frame diff > 2.0) | ✅ min = **5.41** (`idle` vs `nod`) |
-| WebM via real MediaRecorder path | ✅ 433 KB, VP9 512×512, 30 fps, **1.90 s**, `alpha_mode=1` |
+| Dragging the timeline moves the fox | ✅ |
+| Phone (390 × 844): whole fox visible, no sideways scrolling | ✅ `ui_phone.png` |
+| Every action visibly moves (3 frames/action, mean abs pixel diff > 1.0) | ✅ min = **2.73** (`point`) |
+| Every loop closes without a jump (end pose against start pose) | ✅ largest gap = **0.0025** (`cheer`) |
+| Actions have distinct poses (pairwise mid-frame diff > 2.0) | ✅ min = **6.35** (`wave` vs `thumbsup`) |
+| WebM via real MediaRecorder path, transparent | ✅ VP9 512×512, **1.90 s**, `alpha_mode=1`, corner 0, fox 255 |
+| PNG still 1024×1024, transparent | ✅ `png_still.png` |
 | State restored after recording (aspect, background, action) | ✅ |
 | No console errors / page errors / failed requests | ✅ |
+
+`assets/rayu.glb` also passes the Khronos glTF Validator with 0 errors and 0 warnings.
 
 Proofs in `qa/`:
 
 | File | Shows |
 | --- | --- |
-| `ui_hero_light.png`, `ui_hero_dark.png` | full studio UI, light & dark stage |
-| `turnaround_sheet.png` (+ `turn_front/back/left/q34/closeup.png`) | front, ¾, side (tail), back, close-up |
-| `actions_sheet.png` | 27 mid-action frames with titles/durations |
-| `actions_diff.json` | per-action motion diffs + closest pose pair |
-| `rayu-wave-512.webm` | recorded 512×512 transparent WebM (the export a button click downloads) |
-| `webm_frame.png`, `webm_frame_on_checker.png` | decoded WebM frame with alpha |
+| `before_after.png` | reference picture, the first model, the model of today |
+| `ui_hero_light.png`, `ui_hero_dark.png`, `ui_phone.png`, `ui_loading.png` | the page: light, dark, on a phone, while loading |
+| `turnaround_sheet.png` (+ `turn_front/back/left/q34/closeup.png`) | front, ¾, side, back, close-up |
+| `actions_sheet.png` | all 27 actions with name and length |
+| `wave.gif` | the first clip, moving |
+| `actions_diff.json` | per-action motion, loop gap + closest pose pair |
+| `rayu-wave-512.webm`, `webm_frame.png`, `webm_frame_on_checker.png` | recorded transparent WebM and a decoded frame |
+| `png_still.png` | what `PNG still` downloads |
 | `qa_report.json` | machine-readable results of every check |
 
 ## Notes
 
 * Actions are original procedural animations; the sticker numbers in the panel are the
   pack stickers whose reaction each clip mirrors (the zip is a mixed Telegram reaction pack).
-* Tested in Chrome 143 headless (ANGLE/Metal GPU) via Playwright; the page uses
-  standard WebGL2 + MediaRecorder APIs available in current desktop browsers.
+* Tested in headless Chrome (ANGLE/Metal GPU) via Playwright; the page uses
+  standard WebGL2 + MediaRecorder APIs available in current browsers.
+* Licences of what was used: Three.js, GLTFLoader and OrbitControls — MIT; TripoSG — MIT;
+  FLUX.2 [klein] 4B — Apache 2.0. All of them allow commercial use.

@@ -5,3 +5,4 @@ node_modules/
 qa/_frames/
 model/cache/
 __pycache__/
+.venv/
