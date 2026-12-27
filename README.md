@@ -1,4 +1,4 @@
-# RAYU · 3D Mascot Studio
+# RAYU · Mascot Studio
 
 Interactive WebGL avatar of the **Rayu fox mascot**: a real, rigged 3D model
 ([`assets/rayu.glb`](assets/rayu.glb)) made after
@@ -57,12 +57,12 @@ That's it — no environment variables, no build step, no backend.
 
 | Area | What it does |
 | --- | --- |
-| **Canvas** | Drag = orbit · wheel/pinch = zoom · right-drag = pan |
-| **Action panel (right)** | 27 clips grouped *Friendly / Motion / Mood*. Click to play. Each row shows duration + the sticker numbers it was inspired by. |
-| **Transport** | Play/Pause (`Space`), Restart (`↺`), Previous/Next (`←` / `→`), timeline scrub, **Loop**, **Turntable** (auto-rotate), playback speed 0.5–2×, number keys `1–9` quick-pick |
-| **Background** | `Light` · `Dark` · `Alpha` (checkerboard — the canvas itself is transparent) |
-| **Camera views** | `Hero` `Front` `¾` `Back` `Close-up` + the `⌂` reset button |
-| **Export** | `PNG still` (1024×1024, transparent) and `● Record WebM` (512/720/1080 square, 1–3 loops, see below) |
+| **Stage** | Drag = orbit · wheel/pinch = zoom · right-drag = pan. The clip bar above it shows the clip index, title, duration/sticker meta and the live timecode; the corner button resets the camera. |
+| **Playback** | Play/Pause (`Space`), Restart, Previous/Next (`←` / `→`), timeline scrub with a live timecode |
+| **Clip** | **Loop**, **Turntable** (auto-rotate), playback speed 0.5–2×; number keys `1–9` quick-pick |
+| **Stage controls** | Background `Light` · `Dark` · `Alpha` (checkerboard — the canvas itself is transparent) and camera views `Hero` `Front` `¾` `Back` `Close-up` |
+| **Action Library (right)** | 27 clips grouped *Friendly / Motion / Mood*. Click a row to play it; each row shows its index, duration + the sticker numbers it was inspired by. |
+| **Export** | `Size` and `Loops` selects, `PNG still` (1024×1024, transparent) and the blue `Record WebM` button (512/720/1080 square, 1–3 loops, see below) |
 
 ## Action library (27 clips)
 
@@ -219,7 +219,7 @@ root
 │  ├─ extras.js, util.js    # sunglasses, hearts, rain cloud, noodles …
 ├─ model/                   # sources of the model: scripts, sculpts, Blender file
 ├─ vendor/                  # three.module.js (r160), GLTFLoader, OrbitControls, RoundedBoxGeometry
-├─ fonts/                   # Rayu-Regular.woff, RayuCustom-Regular.woff
+├─ fonts/                   # RayuCustom-Regular.woff, RayuCustom-Color.woff, KantumruyPro-Latin.woff2, KantumruyPro-Khmer.woff2 (brand fonts)
 ├─ qa/                      # proofs (see below) + qa.py harness
 ├─ reference/               # rayu-mascot.png — reference art the 3D model matches
 ├─ stickers/                # 110 Telegram .tgs stickers + utya-stickers-tgs.zip source pack

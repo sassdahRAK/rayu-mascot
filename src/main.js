@@ -95,14 +95,20 @@ const state = {
 
 const FIT = 0.9; // width : height that shows the whole fox; narrower stages (phones) step back
 let lastView = 'hero';
+const markView = (name) => document.querySelectorAll('.seg [data-view]').forEach((b) => {
+  const on = b.dataset.view === name;
+  b.classList.toggle('on', on);
+  b.setAttribute('aria-pressed', on ? 'true' : 'false');
+});
 function setView(name) {
   const v = VIEWS[name] || VIEWS.hero;
   lastView = name;
   controls.target.set(v.target[0], v.target[1], v.target[2]);
   camera.position.set(v.pos[0], v.pos[1], v.pos[2]).sub(controls.target).multiplyScalar(Math.max(1, FIT / camera.aspect)).add(controls.target);
   controls.update();
+  markView(name);
 }
-controls.addEventListener('start', () => { lastView = null; }); // from here on the visitor holds the camera
+controls.addEventListener('start', () => { lastView = null; markView(null); }); // from here on the visitor holds the camera
 
 function resize() {
   const w = Math.max(2, stage.clientWidth);
@@ -190,19 +196,42 @@ function renderStatic(t, blink = 0) {
   renderOnce();
 }
 
+// ------------------------------------------------------------------ UI: icons
+const ic = (body) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+const ICONS = {
+  play: ic('<path d="M8 5.2v13.6L19 12z" fill="currentColor" stroke="currentColor"/>'),
+  pause: ic('<path d="M9 5.5v13M15 5.5v13" stroke-width="2.2"/>'),
+  restart: ic('<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>'),
+  prev: ic('<path d="M19 5v14l-10-7z"/><path d="M5 5v14"/>'),
+  next: ic('<path d="M5 5v14l10-7z"/><path d="M19 5v14"/>'),
+  fit: ic('<path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/><path d="M12 9.5v5M9.5 12h5"/>'),
+  sun: ic('<circle cx="12" cy="12" r="3.75"/><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M18.5 5.5l-1.7 1.7M7.2 16.8l-1.7 1.7"/>'),
+  moon: ic('<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/>'),
+  checker: ic('<rect x="4" y="4" width="7" height="7"/><rect x="13" y="4" width="7" height="7"/><rect x="4" y="13" width="7" height="7"/><rect x="13" y="13" width="7" height="7"/>'),
+  chevron: ic('<path d="M6 9l6 6 6-6"/>'),
+  image: ic('<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 16.2l5-4.8 4 3.8 3-2.8 5 4.4"/><circle cx="9" cy="9.5" r="1.5"/>'),
+  record: ic('<circle cx="12" cy="12" r="6"/>'),
+  loop: ic('<path d="m17 2.5 3.5 3.5L17 9.5"/><path d="M20.5 6H8a5 5 0 0 0-5 5v.5"/><path d="m7 21.5-3.5-3.5L7 14.5"/><path d="M3.5 18H16a5 5 0 0 0 5-5v-.5"/>'),
+  turntable: ic('<ellipse cx="12" cy="12" rx="7.5" ry="3.2"/><path d="M12 4.5v15"/><path d="M9.5 6.8 12 4.3l2.5 2.5"/>'),
+};
+for (const el of document.querySelectorAll('[data-icon]')) el.innerHTML = ICONS[el.dataset.icon] || '';
+
 // ------------------------------------------------------------------ UI: action list
 const listEl = $('#actions');
 const actionButtons = new Map();
 for (const grpName of ACTION_GROUPS) {
   const head = document.createElement('div');
   head.className = 'group-head';
+  head.setAttribute('role', 'presentation');
   head.innerHTML = `<span>${grpName}</span><i>${ACTIONS.filter((a) => a.group === grpName).length}</i>`;
   listEl.appendChild(head);
   for (const a of ACTIONS.filter((x) => x.group === grpName)) {
     const btn = document.createElement('button');
     btn.className = 'act';
     btn.dataset.id = a.id;
-    btn.innerHTML = `<span class="ico">${a.icon}</span><span class="txt"><b>${a.title}</b><i>${a.dur.toFixed(2)}s · loop · sticker ${a.refs.map((r) => '#' + r).join(' ')}</i></span><span class="play-dot"></span>`;
+    btn.setAttribute('role', 'option');
+    btn.setAttribute('aria-selected', 'false');
+    btn.innerHTML = `<span class="act-idx">${String(ACTIONS.indexOf(a) + 1).padStart(2, '0')}</span><span class="act-txt"><b>${a.title}</b><i>${a.dur.toFixed(2)} s · ${a.loop ? 'loop' : 'one-shot'} · ${a.refs.map((r) => '#' + r).join(' ')}</i></span>`;
     btn.addEventListener('click', () => {
       selectAction(a.id);
       state.playing = true;
@@ -219,6 +248,7 @@ const nowMeta = $('#nowMeta');
 const progressBar = $('#progressBar');
 const timeline = $('#timeline');
 const timeLabel = $('#timeLabel');
+const timeCodes = [...document.querySelectorAll('[data-timecode]')];
 
 function selectAction(id, { silent = false } = {}) {
   const a = ACTIONS.find((x) => x.id === id);
@@ -227,10 +257,14 @@ function selectAction(id, { silent = false } = {}) {
   state.action = a;
   state.time = 0;
   state.blinkTime = 0;
-  for (const [k, btn] of actionButtons) btn.classList.toggle('active', k === id);
-  if (nowIcon) nowIcon.textContent = a.icon;
+  for (const [k, btn] of actionButtons) {
+    const on = k === id;
+    btn.classList.toggle('active', on);
+    btn.setAttribute('aria-selected', on ? 'true' : 'false');
+  }
+  if (nowIcon) nowIcon.textContent = String(ACTIONS.indexOf(a) + 1).padStart(2, '0');
   if (nowTitle) nowTitle.textContent = a.title;
-  if (nowMeta) nowMeta.textContent = `${a.dur.toFixed(2)}s · ${a.loop ? 'seamless loop' : 'one-shot'} · inspired by sticker ${a.refs.map((r) => '#' + r).join(', ')}`;
+  if (nowMeta) nowMeta.textContent = `${a.dur.toFixed(2)} s · ${a.loop ? 'loop' : 'one-shot'} · sticker ${a.refs.map((r) => '#' + r).join(' ')}`;
   if (!silent) {
     const el = actionButtons.get(id);
     if (el && el.scrollIntoView) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
@@ -239,16 +273,18 @@ function selectAction(id, { silent = false } = {}) {
 
 function syncTransport() {
   const btn = $('#btnPlay');
-  if (btn) btn.innerHTML = state.playing ? '⏸ <span>Pause</span>' : '▶ <span>Play</span>';
+  if (btn) btn.innerHTML = state.playing ? `${ICONS.pause}<span>Pause</span>` : `${ICONS.play}<span>Play</span>`;
 }
 
 let lastHudUpdate = 0;
 function updateHud(dt) {
   const A = state.action;
   const t = state.loop ? mod(state.time, A.dur) : Math.min(state.time, A.dur);
+  const tc = `${t.toFixed(2)} / ${A.dur.toFixed(2)} s`;
   if (progressBar) progressBar.style.width = `${(t / A.dur) * 100}%`;
   if (timeline && !state.draggingTimeline) timeline.value = String(Math.round((t / A.dur) * 1000));
-  if (timeLabel) timeLabel.textContent = `${t.toFixed(2)} / ${A.dur.toFixed(2)}s`;
+  if (timeLabel) timeLabel.textContent = tc;
+  for (const el of timeCodes) el.textContent = tc;
 }
 
 // ------------------------------------------------------------------ UI: transport / background / camera
@@ -285,7 +321,11 @@ $('#speedSel')?.addEventListener('change', (e) => {
 function setBackground(mode) {
   state.bg = mode;
   document.body.dataset.bg = mode;
-  document.querySelectorAll('#bgSeg button').forEach((b) => b.classList.toggle('on', b.dataset.bg === mode));
+  document.querySelectorAll('#bgSeg button').forEach((b) => {
+    const on = b.dataset.bg === mode;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
 }
 document.querySelectorAll('#bgSeg button').forEach((b) => {
   b.addEventListener('click', () => setBackground(b.dataset.bg));
@@ -546,7 +586,7 @@ $('#btnRecord')?.addEventListener('click', async () => {
   recordingBusy = true;
   state.playing = false;
   btn.classList.add('rec');
-  btn.innerHTML = '● <span>Recording…</span>';
+  btn.innerHTML = `${ICONS.record}<span>Recording…</span>`;
   try {
     const r = await recordAction(state.action.id, { size, loops });
     const blob = new Blob([r.blob], { type: 'video/webm' });
@@ -559,7 +599,7 @@ $('#btnRecord')?.addEventListener('click', async () => {
   } finally {
     recordingBusy = false;
     btn.classList.remove('rec');
-    btn.innerHTML = '● <span>Record WebM</span>';
+    btn.innerHTML = `${ICONS.record}<span>Record WebM</span>`;
     syncTransport();
   }
 });

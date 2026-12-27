@@ -1,0 +1,120 @@
+/* RAYU · Mascot Studio — accessibility + motion layer.
+   Loaded after styles.css:  <link rel="stylesheet" href="./a11y-motion.css">
+   Only DESIGN.md tokens, always with fallbacks. No blur, no shadows. */
+
+/* ---------------------------------------------------------------- visually hidden (also #clip-live) */
+.visually-hidden {
+  position: absolute !important;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ---------------------------------------------------------------- disabled */
+button[disabled],
+button[aria-disabled="true"],
+[role="button"][aria-disabled="true"],
+input[disabled],
+select[disabled] {
+  opacity: .55;
+  cursor: not-allowed;
+}
+
+/* ---------------------------------------------------------------- keyboard focus
+   :is() keeps this ahead of plain class rules, so no build change drops the ring.
+   :where() is zero-specificity on purpose: elements keep the border-radius their
+   own class sets (the outline follows it) instead of inheriting the parent's. */
+:is(button, a, input, select, [role="option"], [tabindex]):focus-visible {
+  outline: 2px solid var(--cyan, #00E6CB);
+  outline-offset: 2px;
+}
+:where(button, a, input, select, [role="option"], [tabindex]):focus-visible {
+  border-radius: inherit;
+}
+input[type="range"]:focus-visible::-webkit-slider-thumb {
+  border-color: var(--cyan, #00E6CB);
+  outline: 2px solid var(--cyan, #00E6CB);
+  outline-offset: 1px;
+}
+input[type="range"]:focus-visible::-moz-range-thumb {
+  border-color: var(--cyan, #00E6CB);
+  outline: 2px solid var(--cyan, #00E6CB);
+  outline-offset: 1px;
+}
+.sel select:focus-visible { border-color: var(--cyan, #00E6CB); }
+.sel:focus-within .chev { color: var(--cyan, #00E6CB); }
+
+@media (prefers-contrast: more) {
+  :root {
+    --line: rgba(255, 255, 255, .4);
+    --line-strong: rgba(255, 255, 255, .4);
+  }
+  :is(button, a, input, select, [role="option"], [tabindex]):focus-visible {
+    outline-width: 3px;
+  }
+  select, input, textarea,
+  .btn, button:not(.act), .surface, .panel, .seg, .loading-error, #toast, kbd {
+    border-color: rgba(255, 255, 255, .4) !important;
+  }
+  .seg button { border-color: transparent !important; border-bottom-color: transparent !important; }
+  .seg button.on { border-bottom-color: var(--cyan, #00E6CB) !important; }
+}
+
+/* ---------------------------------------------------------------- stage text contrast per backdrop (idempotent) */
+.stage-hint,
+.hint,
+.loading p:not(.loading-error) { color: rgba(8, 7, 45, .72); }
+body[data-bg="dark"] .stage-hint,
+body[data-bg="dark"] .hint,
+body[data-bg="dark"] .loading p:not(.loading-error) { color: rgba(255, 255, 255, .72); }
+
+/* ---------------------------------------------------------------- loading overlay ends hidden */
+body.ready .loading { opacity: 0; visibility: hidden; }
+
+/* ---------------------------------------------------------------- reduced motion */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    transition-duration: .01ms !important;
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+  }
+  /* transition-property defaults to `all`; leaving it on makes every per-frame style
+     tick (the progress bar width) start a .01ms transition. Off means off. */
+  *, *::before, *::after { transition-property: none !important; }
+  /* the overlay still flips to hidden, with no fade trail */
+  body.ready .loading { opacity: 0 !important; visibility: hidden !important; transition-delay: 0s !important; }
+  .loading-bar, .loading-text { animation-delay: 0s !important; }
+  /* canvas fade is instant and never left translucent */
+  body.ready #gl { opacity: 1 !important; }
+  /* recording pulse + active-row play dot become static */
+  #btnRecord.rec, #btnRecord.rec * { animation: none !important; }
+  #btnRecord.rec .ic, #btnRecord.rec > svg { opacity: 1 !important; }
+  .play-dot, .act.active .play-dot, .act.active::after { animation: none !important; }
+  .play-dot, .act.active .play-dot { opacity: 1 !important; background: var(--cyan, #00E6CB) !important; }
+}
+
+/* ---------------------------------------------------------------- touch targets (coarse pointers) */
+@media (pointer: coarse) {
+  button, select, .chk { min-height: 44px; }
+  button, select { min-width: 44px; }
+  .seg { height: auto; min-height: 44px; max-width: 100%; flex-wrap: wrap; }
+  .seg button { height: auto; padding: 0 10px; }
+  .chk { height: auto; padding: 0 2px; }
+  .act { height: 48px; min-height: 48px; }
+  input[type="range"] { height: 44px; min-height: 44px; }
+  input[type="range"]::-webkit-slider-thumb { width: 22px; height: 22px; margin-top: -9px; }
+  input[type="range"]::-moz-range-thumb { width: 22px; height: 22px; }
+  /* nothing in the deck may push the page sideways */
+  .layout, .stage-col, .deck, .cluster, .cluster-row, .panel, .action-list,
+  .seg, .field, .sel { min-width: 0; }
+  .cluster-row { flex-wrap: wrap; }
+  .stage-hint, .hint { white-space: normal; max-width: calc(100% - 68px); }
+  select { max-width: 100%; }
+}
